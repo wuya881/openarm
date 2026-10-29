@@ -1,0 +1,18 @@
+{
+    "files":  [
+                  "assets/end_effector/parallel_link/meshes/visual/finger.dae",
+                  "assets/end_effector/parallel_link/meshes/visual/hand.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link0.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link1.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link2.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link3.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link4.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link5.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link6.dae",
+                  "assets/robot/openarm_v1.0/mesh/arm/visual/link7.dae",
+                  "assets/robot/openarm_v1.0/mesh/body/visual/body_link0.dae",
+                  "LICENSE.txt"
+              ],
+    "commit":  "c10304158f917579491b02682e02f903b948d74d",
+    "repository":  "https://github.com/enactic/openarm_description"
+}

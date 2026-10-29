@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/favicon.svg">
+  <title>OpenArm · 运动控制台</title>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <i data-lucide="rotate-3d" aria-hidden="true"></i>
+      <h1>OpenArm <span>运动控制台</span></h1>
+      <b class="version">1.0 双臂</b>
+    </div>
+    <div class="console-toolbar">
+      <div class="context-bar">
+        <div class="arm-switch" aria-label="当前受控臂">
+          <button class="selected" id="arm-left" aria-pressed="true">左臂</button>
+          <button id="arm-right" aria-pressed="false">右臂</button>
+        </div>
+        <span class="coordinate-tag">world <b>X</b><b>Y</b><b>Z</b></span>
+      </div>
+      <div id="ros-strip" class="connection">
+        <label for="url"><i data-lucide="radio" aria-hidden="true"></i>ROS WebSocket</label>
+        <input id="url" value="ws://192.168.0.54:9090" spellcheck="false" aria-label="ROS WebSocket 地址">
+        <button id="connect">连接 ROS</button>
+        <span id="connection">未连接</span>
+      </div>
+    </div>
+    <div class="top-status">
+      <span class="motion-status"><i id="motion-light"></i><span id="motion-state">待机</span></span>
+      <time id="clock"></time>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="motion-workspace">
+      <section class="viewport module" aria-labelledby="workspace-title">
+        <div class="module-head view-head">
+          <h2 id="workspace-title"><i data-lucide="box" aria-hidden="true"></i>三维工作空间</h2>
+          <span id="model-status">载入官方模型…</span>
+          <div class="home-actions" role="group" aria-label="回到官方 home 姿态">
+            <button id="return-home-left" disabled title="只让左臂回到官方 home 姿态">左臂复原</button>
+            <button id="return-home-right" disabled title="只让右臂回到官方 home 姿态">右臂复原</button>
+            <button id="return-home" disabled title="双臂回到启动姿态"><i data-lucide="rotate-ccw" aria-hidden="true"></i>双臂归位</button>
+          </div>
+        </div>
+        <div id="canvas">
+          <div class="view-badge"><i></i><span id="view-source">ROS 实际姿态</span></div>
+        </div>
+        <div class="view-bottom">
+          <span>world / m</span>
+          <label><input type="checkbox" id="axes" checked>坐标轴</label>
+          <label id="ghost-label"><input type="checkbox" id="ghost" checked>目标预览</label>
+          <button id="reset-view" class="icon-button" aria-label="重置视角" title="重置视角"><i data-lucide="focus" aria-hidden="true"></i></button>
+        </div>
+        <div class="tcp-panel">
+          <div><strong>左臂 TCP <small>world / mm</small></strong><output id="tcp-left">载入中</output></div>
+          <div><strong>右臂 TCP <small>world / mm</small></strong><output id="tcp-right">载入中</output></div>
+        </div>
+        <div id="home-progress" hidden><output id="home-phase" aria-live="polite"></output><button id="home-stop" class="danger"><i data-lucide="square" aria-hidden="true"></i>停止归位</button></div>
+      </section>
+
+      <div class="control-column">
+    <section class="module power-module" id="ros-power" aria-labelledby="power-title">
+      <div class="module-head power-head">
+        <h2 id="power-title"><i data-lucide="power" aria-hidden="true"></i>上下电控制</h2>
+        <span id="power-current">左臂 · 状态未知</span>
+        <span id="coordinator-status" aria-live="polite">等待协调服务</span>
+        <button id="power-refresh" class="icon-button" disabled title="刷新上下电状态" aria-label="刷新上下电状态"><i data-lucide="refresh-cw" aria-hidden="true"></i></button>
+      </div>
+      <div class="module-body power-body">
+        <div class="power-actions">
+          <button id="power-on" disabled><i data-lucide="power" aria-hidden="true"></i><span><strong id="power-on-title">上电</strong><small id="power-on-label">左臂 · 等待连接</small></span></button>
+          <button id="power-off" class="danger" disabled><i data-lucide="power-off" aria-hidden="true"></i><span><strong id="power-off-title">下电</strong><small id="power-off-label">左臂 · 等待连接</small></span></button>
+        </div>
+        <p id="power-boundary" class="power-boundary" hidden></p>
+        <div class="power-indicators" aria-label="当前手臂状态">
+          <span id="power-servo" data-state="unknown"><i></i><b>控制使能</b><small>SERVO</small><em>未知</em></span>
+          <span id="power-brake" data-state="unknown" title="当前没有接入抱闸反馈"><i></i><b>抱闸</b><small>BRAKE</small><em>未接入</em></span>
+          <span id="power-moving" data-state="unknown" title="由连续关节位置反馈判断，并非安全级静止检测"><i></i><b>运动</b><small>MOVING</small><em>未知</em></span>
+        </div>
+        <div id="power-feedback" class="power-feedback" data-state="unknown">
+          <output id="power-phase" aria-live="polite">等待 Ubuntu 协调服务</output>
+          <p id="power-availability">先连接 ROS，再读取所选臂的控制状态。</p>
+        </div>
+        <div id="power-confirm" class="power-confirm" role="group" aria-labelledby="power-confirm-title" aria-describedby="power-confirm-text" hidden>
+          <h3 id="power-confirm-title">确认上下电操作</h3>
+          <p id="power-confirm-text"></p>
+          <div><button id="power-confirm-cancel">取消</button><button id="power-confirm-ok" class="primary">确认下电</button></div>
+        </div>
+        <details class="power-details">
+          <summary id="power-details-label">虚拟硬件 · 缓冲流程与双臂状态</summary>
+          <div id="power-runbook" class="power-runbook" aria-label="上下电操作流程" hidden>
+            <div><b>上电流程</b><span id="power-on-path"></span></div>
+            <div><b>下电流程</b><span id="power-off-path"></span></div>
+          </div>
+          <div class="power-states">
+            <div><i id="power-lamp-left" data-state="unknown"></i><strong>左臂</strong><span id="power-state-left">状态未知</span></div>
+            <div><i id="power-lamp-right" data-state="unknown"></i><strong>右臂</strong><span id="power-state-right">状态未知</span></div>
+          </div>
+          <p class="hint" id="power-description">下电先停止轨迹、连续确认静止，再失能；上电保持当前位置。操作包括同臂夹爪，可能停止另一臂的轨迹。伺服灯表示虚拟控制器使能，不代表实机供电。抱闸尚未接入。</p>
+        </details>
+      </div>
+    </section>
+      <section class="module ros-motion-module" id="ros-motion" tabindex="0" aria-labelledby="motion-title">
+        <div class="module-head">
+          <h2 id="motion-title"><i data-lucide="move" aria-hidden="true"></i>运动控制</h2>
+          <div class="motion-head-tools">
+            <span id="jog-arm">左臂 · world</span>
+            <span id="hardware-mode">等待连接</span>
+            <div class="mode-switch" role="group" aria-label="输入方式">
+              <button type="button" id="motion-mode-joint" class="pill selected" data-motion-mode="numeric" aria-pressed="true" aria-controls="motion-numeric"><i data-lucide="sliders-horizontal" aria-hidden="true"></i><span id="motion-mode-joint-label">关节 / XYZ 目标</span></button>
+              <button type="button" id="motion-mode-jog" class="pill" data-motion-mode="jog" aria-pressed="false" aria-controls="motion-jog"><i data-lucide="move" aria-hidden="true"></i><span id="motion-mode-jog-label">笛卡尔点动</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="module-body">
+          <div class="motion-group" id="motion-numeric" data-motion-group="numeric" aria-label="关节 / XYZ 数字输入">
+            <div class="ros-grid">
+              <div class="joint-targets">
+                <div class="target-head">
+                  <h3>关节目标 <small>°</small></h3>
+                  <div class="target-actions"><button id="sync"><i data-lucide="rotate-ccw" aria-hidden="true"></i>同步当前姿态</button><button id="plan-joint">规划关节目标</button></div>
+                </div>
+                <div id="joints"></div>
+              </div>
+              <div class="pose-targets">
+                <div class="target-head">
+                  <h3>夹爪目标 <small>world / m</small></h3>
+                  <div class="target-actions"><button id="plan-xyz">规划 XYZ 目标</button></div>
+                </div>
+                <div class="xyz"><label>X<input id="x" type="number" step="0.01" value="0"></label><label>Y<input id="y" type="number" step="0.01" value="0"></label><label>Z<input id="z" type="number" step="0.01" value="0"></label></div>
+                <p class="hint">保持当前朝向；规划路径不保证为直线。</p>
+              </div>
+            </div>
+          </div>
+          <div class="motion-group" id="motion-jog" data-motion-group="jog" aria-label="笛卡尔点动" hidden>
+            <div class="jog-toolbar">
+              <button id="jog-focus" disabled><i data-lucide="keyboard" aria-hidden="true"></i>启用方向键</button>
+              <span id="jog-keyboard">键盘未启用</span>
+              <div class="jog-rates" aria-label="虚影目标调整档位">
+                <button data-ros-rate="0.01" class="selected" aria-pressed="true">慢</button>
+                <button data-ros-rate="0.05" aria-pressed="false">快</button>
+              </div>
+            </div>
+            <div class="jog-speed-panel" aria-label="虚拟目标">
+              <div class="jog-speed-values">
+                <div><span>目标调整档位</span><output id="jog-target-rate">慢</output></div>
+                <div><span>目标偏移</span><output id="jog-offset">0.0 mm</output></div>
+                <div><span>目标坐标 · mm</span><output id="jog-target">—</output></div>
+              </div>
+            </div>
+            <div class="ros-jog-controls">
+              <div class="jog-xy">
+                <button data-ros-jog="ArrowUp" class="jog-y-plus" aria-label="沿 Y 正方向点动" disabled><i data-lucide="arrow-up" aria-hidden="true"></i><b>Y+</b></button>
+                <button data-ros-jog="ArrowLeft" class="jog-x-minus" aria-label="沿 X 负方向点动" disabled><i data-lucide="arrow-left" aria-hidden="true"></i><b>X−</b></button>
+                <span class="jog-center">world<br>保持朝向</span>
+                <button data-ros-jog="ArrowRight" class="jog-x-plus" aria-label="沿 X 正方向点动" disabled><b>X+</b><i data-lucide="arrow-right" aria-hidden="true"></i></button>
+                <button data-ros-jog="ArrowDown" class="jog-y-minus" aria-label="沿 Y 负方向点动" disabled><b>Y−</b><i data-lucide="arrow-down" aria-hidden="true"></i></button>
+              </div>
+              <div class="jog-z">
+                <button data-ros-jog="PageUp" aria-label="沿 Z 正方向点动" disabled><i data-lucide="chevrons-up" aria-hidden="true"></i><b>Z+</b></button>
+                <button data-ros-jog="PageDown" aria-label="沿 Z 负方向点动" disabled><b>Z−</b><i data-lucide="chevrons-down" aria-hidden="true"></i></button>
+              </div>
+              <div class="jog-live">
+                <output id="jog-phase" aria-live="polite">等待 ROS 就绪</output>
+                <span id="jog-reason"></span>
+                <button id="jog-plan" disabled><i data-lucide="route" aria-hidden="true"></i>规划虚影位置</button>
+                <button id="jog-reset" disabled><i data-lucide="rotate-ccw" aria-hidden="true"></i>重置目标</button>
+              </div>
+            </div>
+            <p class="hint">短按调整青色虚影 2 mm，长按连续调整；不可达时停在最后可达姿态。松开不规划、不运动。先点击“规划虚影位置”，通过碰撞检查后再用下方“执行已规划路径”运行。</p>
+          </div>
+          <div id="plan-info" aria-live="polite">连接 ROS 后可规划。</div>
+          <div class="motion-actions" id="motion-actions">
+            <button id="execute" class="primary" disabled><i data-lucide="play" aria-hidden="true"></i>执行已规划路径</button>
+            <button id="cancel" disabled><i data-lucide="square" aria-hidden="true"></i>取消执行</button>
+            <p class="hint execution-note">取消将停止 MoveIt 当前轨迹，包括其他界面发起的轨迹。断连后请到 ROS 核实结果。执行只作用于当前模式下刚完成的规划；切换模式会作废已规划路径。</p>
+          </div>
+        </div>
+      </section>
+      </div>
+    </div>
+    <div class="support-workspace">
+      <section class="module telemetry-module" aria-labelledby="joint-feedback-title">
+        <div class="module-head">
+          <h2 id="joint-feedback-title"><i data-lucide="activity" aria-hidden="true"></i>关节状态</h2>
+          <span id="joint-feedback-status" data-state="waiting">左臂 · 等待反馈</span>
+        </div>
+        <div class="telemetry-table-wrap">
+          <table class="joint-feedback-table">
+            <caption id="joint-feedback-caption" class="sr-only">左臂 J1–J7 关节反馈</caption>
+            <thead><tr><th scope="col">关节</th><th scope="col">角度 <small>°</small></th><th scope="col">速度 <small>°/s</small></th><th scope="col">扭矩 <small>N·m</small></th></tr></thead>
+            <tbody id="joint-feedback-body"></tbody>
+          </table>
+        </div>
+        <p class="telemetry-note">ROS 原始反馈；未提供的值不作估算，力矩含义取决于驱动。</p>
+      </section>
+
+      <section class="module log-module" aria-labelledby="log-title">
+        <div class="module-head">
+          <h2 id="log-title"><i data-lucide="scroll-text" aria-hidden="true"></i>操作记录</h2>
+          <div class="head-actions">
+            <button id="copy-log" class="icon-button" title="复制日志" aria-label="复制日志"><i data-lucide="copy" aria-hidden="true"></i></button>
+            <button id="clear-log" class="icon-button" title="清空日志" aria-label="清空日志"><i data-lucide="trash-2" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <output id="status" aria-live="polite">模型载入中</output>
+        <pre id="log" role="log" aria-label="操作日志"></pre>
+        <div class="log-foot"><span id="data-status">等待 ROS 关节反馈</span></div>
+      </section>
+    </div>
+  </main>
+  <footer><span>OpenArm 1.0 · ROS / MoveIt</span><a href="/model/source.json" target="_blank" rel="noopener">官方模型 · Apache-2.0</a></footer>
+  <dialog id="home-confirm" aria-labelledby="home-confirm-title">
+    <h2 id="home-confirm-title">双臂回到启动姿态</h2>
+    <p id="home-confirm-description">左臂、右臂将依次规划返回官方 home 姿态，夹爪开合保持不变。归位速度为 10%，任一臂失败即停止后续动作。</p>
+    <div><button id="home-dismiss">取消</button><button id="home-confirm-start" class="primary"><i data-lucide="rotate-ccw" aria-hidden="true"></i>开始归位</button></div>
+  </dialog>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
