@@ -224,6 +224,76 @@ class RealWorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.motion_plan_response.error_code.val, 1)
         with self.assertRaises(ValueError): node.plans.consume(trajectory('left'), time.monotonic())
 
+    def test_right_planning_bounds_request_before_moveit_can_reinsert_raw_prefix(self):
+        node, request, response = self.planning_case()
+        pose, model = node.read_state()
+        name = 'openarm_right_joint4'; pose[name] = -.0005722133211261138
+        model.limits[name] = (0., 2.443461, 1.)
+        node.read_state = lambda: (dict(pose), model)
+        node.pose = lambda: dict(pose)
+        forwarded = []
+        def moveit(key, req, timeout):
+            state = req.motion_plan_request.start_state.joint_state
+            supplied = dict(zip(state.name, state.position))
+            forwarded.append(supplied)
+            # Model Humble FixStartStateBounds: preserve an out-of-bounds
+            # measured start as the prefix of an otherwise legal trajectory.
+            response.motion_plan_response.trajectory.data['joint_trajectory']['points'][0]['positions'][3] = supplied[name]
+            return response
+        node.call = moveit
+        result = node.plan(request, response)
+        self.assertEqual(result.motion_plan_response.error_code.val, 1)
+        self.assertEqual(forwarded[0][name], 0.)
+        self.assertEqual(node.pose()[name], -.0005722133211261138)
+        node.plans.consume(response.motion_plan_response.trajectory.data, time.monotonic())
+
+    def test_right_planning_still_rejects_out_of_bounds_intermediate_waypoint(self):
+        node, request, response = self.planning_case()
+        pose, model = node.read_state(); name = 'openarm_right_joint4'
+        pose[name] = -.0005722133211261138; model.limits[name] = (0., 2.443461, 1.)
+        node.read_state = lambda: (dict(pose), model); node.pose = lambda: dict(pose)
+        response.motion_plan_response.trajectory.data['joint_trajectory']['points'].insert(1, {
+            'positions': [0., 0., 0., -.0006, 0., 0., 0.], 'velocities': [0.] * 7,
+            'time_from_start': {'sec': 1, 'nanosec': 0}})
+        result = node.plan(request, response)
+        self.assertEqual(result.motion_plan_response.error_code.val, -1)
+        with self.assertRaises(ValueError):
+            node.plans.consume(response.motion_plan_response.trajectory.data, time.monotonic())
+        node.action_client.send_goal_async.assert_not_called()
+
+    def test_homing_planning_uses_bounded_copy_and_preserves_measured_pose(self):
+        node, request, response = self.planning_case()
+        pose, model = node.read_state(); name = 'openarm_right_joint4'
+        pose[name] = -.0005722133211261138; model.limits[name] = (0., 2.443461, 1.)
+        node.model = model; node.pose = lambda: dict(pose)
+        node.check_path = Mock(return_value=True)
+        data = response.motion_plan_response.trajectory.data
+        data['joint_trajectory']['points'][1]['positions'] = [0.] * 7
+        supplied = []
+        def moveit(key, req, timeout):
+            state = req.motion_plan_request.start_state.joint_state
+            start = dict(zip(state.name, state.position)); supplied.append(start)
+            data['joint_trajectory']['points'][0]['positions'][3] = start[name]
+            return response
+        node.call = moveit
+        with patch.object(real_coordinator, 'GetMotionPlan', types.SimpleNamespace(Request=lambda: request)), \
+                patch.object(real_coordinator, 'Constraints', lambda: types.SimpleNamespace(joint_constraints=[])), \
+                patch.object(real_coordinator, 'JointConstraint', types.SimpleNamespace):
+            prepared = node.plan_to('right', zero_target('right'))
+        self.assertEqual(supplied[0][name], 0.)
+        self.assertEqual(prepared[2][name], -.0005722133211261138)
+        node.check_path.assert_called_once()
+        node.action_client.send_goal_async.assert_not_called()
+
+    def test_large_measured_boundary_error_is_rejected_before_planning(self):
+        node, request, response = self.planning_case()
+        pose, model = node.read_state(); name = 'openarm_right_joint4'
+        pose[name] = -.02; model.limits[name] = (0., 2.443461, 1.)
+        node.read_state = lambda: (dict(pose), model); node.pose = lambda: dict(pose)
+        result = node.plan(request, response)
+        self.assertEqual(result.motion_plan_response.error_code.val, -1)
+        node.call.assert_not_called()
+
     def test_right_arm_motion_during_scene_check_prevents_dispatch(self):
         node, goal, handle, pose = self.execution_case()
         node.call = lambda *args: (pose.update(openarm_right_joint1=.1) or types.SimpleNamespace(valid=True))

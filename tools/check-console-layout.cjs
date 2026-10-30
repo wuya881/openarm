@@ -9,7 +9,7 @@ const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
   const page=await browser.newPage(),errors=[],results=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(()=>{window.WebSocket=class {static OPEN=1;constructor(){throw Error('ROS connections disabled in layout check');}};});
-  await page.goto(process.env.OPENARM_WEB_URL || 'http://127.0.0.1:5173');
+  await page.goto(process.env.OPENARM_WEB_URL||'http://127.0.0.1:5173');
   await page.waitForLoadState('networkidle');
   await page.waitForFunction(()=>window.modelReady,{timeout:60000});
   for(const [width,height] of [[1440,900],[1920,1080],[1366,768],[1280,720],[1024,768],[768,1024],[390,844],[375,812]]){
@@ -62,15 +62,16 @@ const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
     }else{
      assert.ok(layout.power.y<layout.model.y&&layout.motion.y>=layout.model.bottom-2,'Mobile order: power, model, motion');
     }
-    results.push({width,height,mode,pass:true});
+    results.push({width,height,mode,pass:true,geometry:layout});
     await page.evaluate(()=>window.scrollTo(0,0));
     if(width===1440)await page.screenshot({path:`docs/screenshots/workspace-${mode}.png`});
     if(width===390&&mode==='numeric')await page.screenshot({path:'docs/screenshots/workspace-mobile.png',fullPage:true});
    }
   }
   assert.deepEqual(errors,[]);
-  fs.mkdirSync('artifacts',{recursive:true});
-  fs.writeFileSync('artifacts/layout-results.json',JSON.stringify(results,null,2));
+  const reportPath=process.env.OPENARM_LAYOUT_REPORT||'artifacts/layout-results.json';
+  fs.mkdirSync(require('node:path').dirname(reportPath),{recursive:true});
+  fs.writeFileSync(reportPath,JSON.stringify(results,null,2));
   console.log('CONSOLE_LAYOUT_PASS: 16 viewport/mode combinations; large model left, power above motion right; stable canvas; no planning speed slider, grouped scrolling, clipped controls or horizontal overflow. ROS connections disabled.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -10,6 +10,7 @@ ARM_JOINTS = {arm: ['openarm_%s_joint%d' % (arm, i) for i in range(1, 8)]
 SERVO_JOINT_SPEED = .3
 TRAJECTORY_CONTROLLER = '%s_joint_trajectory_controller'
 GRIPPER_CONTROLLER = '%s_gripper_controller'
+PLANNING_START_BOUNDARY_TOLERANCE = .001
 
 
 def validate_hardware(hardware):
@@ -66,6 +67,29 @@ class RealModel:
             raise ValueError('Missing arm limits')
 
 
+def planning_start(pose, limits, arm):
+    """Bound only the selected arm's planning-state copy, never its feedback.
+
+    Humble FixStartStateBounds adds the original out-of-bounds reading back as
+    a trajectory prefix. Correct tiny encoder boundary errors before planning
+    so every returned command can still pass strict trajectory limits.
+    """
+    names = ARM_JOINTS.get(arm)
+    if not names: raise ValueError('Invalid planning arm')
+    start = dict(pose)
+    for name in names:
+        value = pose.get(name); limit = limits.get(name)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or limit is None:
+            raise ValueError('Missing or invalid measured joint: ' + name)
+        lo, hi, _ = limit
+        bounded = min(hi, max(lo, value))
+        if abs(bounded - value) > PLANNING_START_BOUNDARY_TOLERANCE:
+            raise ValueError('Measured joint exceeds planning start boundary tolerance: '
+                             '%s position=%.9f limits=[%.9f, %.9f] rad' % (name, value, lo, hi))
+        start[name] = bounded
+    return start
+
+
 def validate_trajectory(data, limits, pose, arm=None):
     jt = data['joint_trajectory']; names = jt['joint_names']; points = jt['points']
     candidates = ARM_JOINTS.values() if arm is None else [ARM_JOINTS.get(arm, [])]
@@ -74,7 +98,7 @@ def validate_trajectory(data, limits, pose, arm=None):
     if data.get('multi_dof_joint_trajectory', {}).get('points'):
         raise ValueError('Multi-DOF trajectories are not supported')
     previous_time = -1.; previous_positions = None
-    for point in points:
+    for point_index, point in enumerate(points):
         duration = point['time_from_start']
         sec, nsec = duration['sec'], duration['nanosec']
         if not isinstance(sec, int) or not isinstance(nsec, int) or sec < 0 or not 0 <= nsec < 1000000000:
@@ -92,7 +116,9 @@ def validate_trajectory(data, limits, pose, arm=None):
         for i, (name, value) in enumerate(zip(names, positions)):
             lo, hi, vmax = limits[name]
             if not math.isfinite(value) or not lo <= value <= hi:
-                raise ValueError('Trajectory exceeds joint limits: ' + name)
+                raise ValueError('Trajectory exceeds joint limits: %s '
+                                 '(point=%d, position=%.9f, limits=[%.9f, %.9f] rad)'
+                                 % (name, point_index, value, lo, hi))
             if point.get('velocities') and abs(point['velocities'][i]) > vmax + 1e-6:
                 raise ValueError('Trajectory exceeds joint velocity: ' + name)
             if previous_positions is not None and abs(value - previous_positions[i]) / (seconds - previous_time) > vmax + 1e-6:

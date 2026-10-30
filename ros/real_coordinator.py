@@ -26,7 +26,7 @@ from rosidl_runtime_py.convert import message_to_ordereddict
 
 from coordinator_core import JointWindow, OperationGate
 from real_core import (ARM_JOINTS, PlanStore, RealModel, arm_state_real, controller_names_real,
-                       validate_hardware, validate_trajectory, validate_context)
+                       validate_hardware, validate_trajectory, validate_context, planning_start)
 from real_power import (PARKED_FILE_DEFAULT, SLOW_SCALING, STATIONARY_VELOCITY, ZERO_TOLERANCE,
                         ZERO_WAIT_S, ParkStore, motion_blocked, other_arm_warning, pose_at_zero,
                         settled_arm, zero_target)
@@ -262,8 +262,9 @@ class RealCoordinator(Node):
                 value = getattr(motion, name)
                 if not math.isfinite(value) or not 0 < value <= .1:
                     raise ValueError('当前实机规划速度和加速度范围为 0～10%')
-            motion.start_state.joint_state.name = list(pose)
-            motion.start_state.joint_state.position = list(pose.values())
+            start = planning_start(pose, model.limits, arm)
+            motion.start_state.joint_state.name = list(start)
+            motion.start_state.joint_state.position = list(start.values())
             motion.start_state.joint_state.velocity = []; motion.start_state.joint_state.effort = []
             motion.start_state.is_diff = True
             response = self.call('plan', req, 20)
@@ -518,7 +519,8 @@ class RealCoordinator(Node):
         # Homing never goes through the plan service handler: no PlanStore entry is written or
         # consumed, and the trajectory is checked here instead. Any failure propagates to power,
         # which is the single place that decides to latch.
-        start = self.pose(); model = self.model
+        measured = self.pose(); model = self.model
+        start = planning_start(measured, model.limits, arm)
         req = GetMotionPlan.Request(); motion = req.motion_plan_request
         motion.group_name = arm + '_arm'
         motion.start_state.joint_state.name = list(start)

@@ -58,6 +58,45 @@ class RealCoreTests(unittest.TestCase):
         self.assertEqual(self.model.limits['openarm_left_joint4'][0], 0.)
         self.assertGreater(self.model.limits['openarm_left_joint4'][1], 2.)
 
+    def test_planning_start_corrects_only_small_selected_arm_boundary_error(self):
+        name = 'openarm_right_joint4'
+        pose = dict(self.pose, **{n: 0. for n in trajectory('right')['joint_trajectory']['joint_names']})
+        pose.update({name: -.0005722133211261138, 'openarm_left_joint4': -.0004,
+                     'openarm_right_finger_joint1': -.0004})
+        before = dict(pose)
+        prepare = getattr(real_core, 'planning_start', None)
+        self.assertTrue(callable(prepare), 'A separate bounded planning-state copy is required')
+        start = prepare(pose, self.model.limits, 'right')
+        self.assertEqual(start[name], 0.)
+        self.assertEqual(start['openarm_left_joint4'], -.0004)
+        self.assertEqual(start['openarm_right_finger_joint1'], -.0004)
+        self.assertEqual(pose, before)
+        data = trajectory('right')
+        self.assertEqual(validate_trajectory(data, self.model.limits, pose, arm='right'), 2.)
+        # Correcting a planning request must never legalize an out-of-bounds trajectory.
+        data['joint_trajectory']['points'][0]['positions'][3] = pose[name]
+        with self.assertRaisesRegex(ValueError, 'Trajectory exceeds joint limits'):
+            validate_trajectory(data, self.model.limits, pose, arm='right')
+
+    def test_planning_start_rejects_large_missing_or_invalid_measured_positions(self):
+        prepare = getattr(real_core, 'planning_start', None)
+        self.assertTrue(callable(prepare), 'A separate bounded planning-state copy is required')
+        name = 'openarm_left_joint4'
+        for value in (-.002, self.model.limits[name][1] + .002, float('nan'), float('inf'), None):
+            pose = dict(self.pose); pose[name] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                prepare(pose, self.model.limits, 'left')
+        with self.assertRaises(ValueError): prepare({}, self.model.limits, 'left')
+        with self.assertRaises(ValueError): prepare(self.pose, self.model.limits, 'other')
+
+    def test_planning_start_corrects_small_upper_boundary_error(self):
+        prepare = getattr(real_core, 'planning_start', None)
+        self.assertTrue(callable(prepare), 'A separate bounded planning-state copy is required')
+        name = 'openarm_left_joint4'; hi = self.model.limits[name][1]
+        pose = dict(self.pose); pose[name] = hi + .0006
+        self.assertEqual(prepare(pose, self.model.limits, 'left')[name], hi)
+        self.assertEqual(pose[name], hi + .0006)
+
     def test_accepts_complete_named_left_trajectory(self):
         self.assertEqual(validate_trajectory(trajectory(), self.model.limits, self.pose), 2.)
 

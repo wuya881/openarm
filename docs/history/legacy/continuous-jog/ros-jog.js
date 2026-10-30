@@ -1,4 +1,4 @@
-import {JogSession,jogKeys} from './ros-jog-state.js';
+import {JogSession,jogKeys} from '../../../../src/ros-jog-state.js';
 import {jogSpeedDisplay} from './jog-speed.js';
 const $=id=>document.getElementById(id);
 const servoStates={0:'正常',1:'接近奇异位形，减速',2:'奇异位形，停止',3:'接近碰撞，减速',4:'碰撞风险，停止',5:'接近关节限位，停止',6:'正在离开奇异位形'};

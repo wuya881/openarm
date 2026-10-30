@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {RosJogPanel} from './ros-jog.js';
-import {JogSession} from './ros-jog-state.js';
+import {JogSession} from '../../../../src/ros-jog-state.js';
 
 const lease={token:'new-token',arm:'left',session:'coordinator-session',generation:4};
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));

@@ -59,12 +59,22 @@ powershell -ExecutionPolicy Bypass -File tools/package-ros.ps1
 
 | 目录 | 用途 |
 | --- | --- |
-| src | 前端源码与单元测试 |
+| src | 前端源码与单元测试；三维渲染、ROS模型核验独立成模块 |
+| src/styles | 复原、电源、运动和反馈样式 |
 | ros | 协调服务、部署脚本与后端测试 |
 | public/model | 官方模型、来源及模型许可证 |
 | tools | 核心回归、FK测试夹具与ROS打包工具 |
 | docs/references | 后端模型一致性测试所需的两份URDF快照 |
 | docs/screenshots | 当前页面示例及浏览器回归输出 |
+| docs/history/legacy/continuous-jog | 旧连续点动源码与保留的回归测试 |
+
+结构与职责见[项目结构说明](docs/project-structure.md)。
+
+## 当前修复与验证范围
+
+运动状态灯按连续位置反馈区分运动、静止和未知，仅用于显示。同步目标与规划起点针对零位边界附近不超过0.001rad的偏差构造合法副本，原始反馈保留；轨迹仍逐点执行严格限位检查。
+
+最新右臂边界修复已通过离线测试，Ubuntu实机效果待部署核验；腕部承重下垂问题仍在排查。此次结构整理保留界面和控制流程。
 
 ## 页面示例
 

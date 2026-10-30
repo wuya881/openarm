@@ -1,0 +1,46 @@
+.power-head { justify-content: flex-start; flex-wrap: wrap; gap: 6px 10px; }
+.power-head #power-current { margin-left: auto; }
+.power-body { padding: 10px 12px; }
+.power-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.power-actions button { justify-content: flex-start; min-height: 48px; gap: 8px; padding: 7px 10px; background: #eef6f3; border-color: #b5d1c8; color: #27695b; }
+.power-actions button > svg { width: 24px; height: 24px; }
+.power-actions button > span { min-width: 0; text-align: left; }
+.power-actions strong { font-size: 14px; font-weight: 600; }
+.power-actions small { margin-top: 5px; font-size: 10px; line-height: 1.5; }
+.power-actions .danger { background: #fcf1ef; border-color: #dfb9b2; color: #a84b40; }
+.power-runbook { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.power-runbook > div { min-width: 0; padding: 9px 11px; border-left: 2px solid var(--line); background: #f5f7f8; }
+.power-runbook b { display: block; font-size: 10px; font-weight: 600; color: var(--muted); }
+.power-runbook span { display: block; margin-top: 4px; font-size: 11px; line-height: 1.6; }
+.power-boundary { margin: 10px 0 0; color: #825522; font-size: 11px; line-height: 1.7; }
+.power-indicators { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.power-indicators > span { display: grid; grid-template-columns: 7px auto 1fr; align-items: center; gap: 3px 6px; font-size: 12px; }
+.power-indicators i, .power-states i { height: 6px; width: 6px; border-radius: 50%; background: #9ba7ac; flex-shrink: 0; }
+.power-indicators b { font-weight: 500; }
+.power-indicators small { font-size: 9px; color: #7d8b91; }
+.power-indicators em { grid-column: 2/-1; font-size: 11px; font-style: normal; color: var(--muted); }
+.power-indicators [data-state=on] i, .power-indicators [data-state=moving] i, .power-states i[data-state=on] { background: #20906e; }
+.power-indicators [data-state=off] i, .power-states i[data-state=off] { background: #bc8843; }
+.power-indicators [data-state=fault] i, .power-states i[data-state=fault] { background: #bf5045; }
+.power-indicators [data-state=stopped] i { background: #608c7c; }
+.power-feedback { margin-top: 8px; padding: 6px 8px; border-left: 3px solid #a4b2b7; background: #f3f6f7; overflow-wrap: anywhere; }
+#power-phase { display: block; font-size: 12px; font-weight: 600; line-height: 1.6; color: inherit; }
+#power-availability { margin-top: 4px; font-size: 11px; line-height: 1.6; color: var(--muted); }
+.power-feedback[data-state=ready] { border-color: var(--accent); background: #eef6f3; }
+.power-feedback[data-state=working], .power-feedback[data-state=warning] { border-color: #946126; background: #fff7e9; }
+.power-feedback[data-state=fault] { border-color: var(--danger); background: #fcf1ef; }
+.power-feedback[data-state=fault] #power-phase { color: #963f35; }
+.power-details { margin-top: 6px; padding-top: 3px; border-top: 1px solid #e6ebed; }
+.power-details summary { color: var(--muted); font-size: 10px; line-height: 22px; cursor: pointer; }
+.power-states { display: flex; gap: 18px; flex-wrap: wrap; padding-top: 10px; }
+.power-states > div { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.power-states strong { font-weight: 500; }
+.power-confirm { padding: 14px; margin-top: 12px; border: 1px solid #d6aaa5; border-radius: 4px; background: #fff8f6; }
+.power-confirm h3 { color: #8b4139; font-size: 13px; }
+.power-confirm p { margin-top: 8px; color: #654b45; font-size: 12px; line-height: 1.8; }
+.power-confirm[data-action=on] { border-color: #b5d1c8; background: #f2f8f5; }
+.power-confirm[data-action=on] h3 { color: #27695b; }
+.power-confirm[data-action=off] #power-confirm-ok { color: #fff; background: var(--danger); border-color: var(--danger); }
+.power-confirm[data-action=off] #power-confirm-ok:hover:not(:disabled) { background: #963c34; }
+.power-confirm > div { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.power-confirm button { min-height: 40px; }

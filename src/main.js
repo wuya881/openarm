@@ -1,7 +1,6 @@
 import "./style.css";
 import "./ros-console.css";
-import * as THREE from "three";
-import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js";
+import {LoadingManager} from "three";
 import URDFLoader from "urdf-loader";
 import {createIcons,Rotate3D,Radio,Box,Focus,Activity,ScrollText,Copy,Trash2,Power,PowerOff,RefreshCw,Move,Keyboard,ArrowUp,ArrowDown,ArrowLeft,ArrowRight,ChevronsUp,ChevronsDown,Square,Route,RotateCcw,Play} from "lucide";
 import {RosConnection} from "./ros.js";
@@ -11,8 +10,10 @@ import {HomePanel} from "./home-panel.js";
 import {PowerPanel} from "./power.js";
 import {JointFeedback,planPowerValid} from "./feedback.js";
 import {TelemetryPanel} from "./telemetry.js";
-import {validateBridge,executionOutcome,Cancellation,hardwareMode} from "./execution.js";
-import {startChanged,buildJointConstraints,buildPoseConstraints,planRequest} from "./motion.js";
+import {executionOutcome,Cancellation} from "./execution.js";
+import {createRobotWorkspace,robotTcpPose,showRobotArm} from "./robot-workspace.js";
+import {verifyRobot} from "./robot-verification.js";
+import {startChanged,jointTargetsFromFeedback,buildJointConstraints,buildPoseConstraints,planRequest} from "./motion.js";
 import {cartesianPathConstraints,validateCartesianTrajectory} from './cartesian-path.js';
 import {canSwitchMode,modeControls,modeLabel} from "./motion-mode.js";
 const $=id=>document.getElementById(id);
@@ -25,30 +26,11 @@ let planningEpoch=0;
 let motionMode='numeric';
 const feedback=new JointFeedback();
 const telemetry=new TelemetryPanel(feedback,()=>side);
-const rows=new Map(),axisHelpers=[];
+const rows=new Map();
 function log(text){$("log").textContent=(new Date().toLocaleTimeString()+" "+text+"\n"+$("log").textContent).slice(0,6000)}
 function status(text){$("status").textContent=text;log(text)}
-const scene=new THREE.Scene();scene.background=new THREE.Color(0x292f32);
-const camera=new THREE.PerspectiveCamera(40,1,0.01,30);camera.up.set(0,0,1);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;$("canvas").append(renderer.domElement);
-const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
-function resetView(){camera.position.set(1.45,1.53,1.26);controls.target.set(0,0,0.43);controls.update()}resetView();
-scene.add(new THREE.HemisphereLight(0xffffff,0x6b8190,1.5));const light=new THREE.DirectionalLight(0xffffff,1.8);light.position.set(2,1,4);scene.add(light);
-const grid=new THREE.GridHelper(3,30,0x6c7b80,0x414c51);grid.rotation.x=Math.PI/2;scene.add(grid);
-const axes=new THREE.Group();axes.name="world-coordinate-axes";scene.add(axes);axisHelpers.push(axes);
-for(const [direction,length,color] of [[new THREE.Vector3(1,0,0),1.1,0xc34b45],[new THREE.Vector3(0,1,0),1.1,0x25854b],[new THREE.Vector3(0,0,1),1.2,0x267ad1]]){
- const material=new THREE.MeshBasicMaterial({color,depthTest:false,depthWrite:false,transparent:true,opacity:0.85});
- const negative=0.22,head=0.065;
- const shaft=new THREE.Mesh(new THREE.CylinderGeometry(0.0035,0.0035,length+negative-head,8),material);
- shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);shaft.position.copy(direction).multiplyScalar((length-head-negative)/2);shaft.renderOrder=10;axes.add(shaft);
- const arrow=new THREE.Mesh(new THREE.ConeGeometry(0.018,head,16),material);
- arrow.quaternion.copy(shaft.quaternion);arrow.position.copy(direction).multiplyScalar(length-head/2);arrow.renderOrder=10;axes.add(arrow);
-}
-function label(text,color){const canvas=document.createElement("canvas");canvas.width=256;canvas.height=64;const c=canvas.getContext("2d");c.font="28px Segoe UI";c.fillStyle=color;c.fillText(text,5,42);const texture=new THREE.CanvasTexture(canvas);const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false}));sprite.scale.set(0.28,0.07,1);return sprite;}
-for(const [text,color,pos] of [["X","#b44b46",[1.16,0,0]],["Y","#398457",[0,1.16,0]],["Z","#367abe",[0,0,1.26]],["world (0,0,0)","#526c7f",[0,0,-0.06]]]){const s=label(text,color);s.position.set(...pos);s.renderOrder=11;scene.add(s);axisHelpers.push(s)}
-const targetMarker=new THREE.Mesh(new THREE.SphereGeometry(0.006),new THREE.MeshBasicMaterial({color:0x149ac9}));scene.add(targetMarker);targetMarker.visible=false;
-const trail=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x168cbd}));scene.add(trail);trail.visible=false;
-new ResizeObserver(()=>{const w=$("canvas").clientWidth,h=$("canvas").clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}).observe($("canvas"));
+const workspace=createRobotWorkspace($("canvas"));
+const {scene,axisHelpers,targetMarker,trail,resetView}=workspace;
 // Read viewport geometry only; the three panels scroll naturally with the page.
 function updateWorkspaceLayout(){
  const workspace=document.querySelector('.motion-workspace');
@@ -61,23 +43,17 @@ workspaceLayoutObserver.observe($('ros-power'));
 workspaceLayoutObserver.observe($('ros-motion'));
 window.addEventListener('resize',updateWorkspaceLayout);
 updateWorkspaceLayout();
-const manager=new THREE.LoadingManager();const meshErrors=[];manager.onError=url=>{meshErrors.push(url);status("网格加载失败："+url)};
+const manager=new LoadingManager();const meshErrors=[];manager.onError=url=>{meshErrors.push(url);status("网格加载失败："+url)};
 const loader=new URDFLoader(manager);loader.packages={openarm_description:"/model/openarm_description/"};
-loader.load("/model/openarm.urdf",r=>{robot=r;scene.add(robot);for(const arm of ["left","right"]){const tcp=robot.links["openarm_"+arm+"_hand_tcp"];if(tcp){const helper=new THREE.AxesHelper(0.1);tcp.add(helper);axisHelpers.push(helper);}}for(const [name,j] of Object.entries(robot.joints)){if(j.jointType!=="fixed"&&!j.mimicJoint){limits[name]={lower:j.limit.lower,upper:j.limit.upper};targets[name]=0}}buildSliders();if(fresh())robot.setJointValues(actual);updateTcp(false);$("model-status").textContent="OpenArm 1.0 · 官方 URDF";status("模型已解析，正在载入网格");},undefined,e=>status("模型加载失败："+e.message));
+loader.load("/model/openarm.urdf",r=>{robot=r;scene.add(robot);workspace.addTcpAxes(robot);for(const [name,j] of Object.entries(robot.joints)){if(j.jointType!=="fixed"&&!j.mimicJoint){limits[name]={lower:j.limit.lower,upper:j.limit.upper};targets[name]=0}}buildSliders();if(fresh())robot.setJointValues(actual);updateTcp(false);$("model-status").textContent="OpenArm 1.0 · 官方 URDF";status("模型已解析，正在载入网格");},undefined,e=>status("模型加载失败："+e.message));
 manager.onLoad=()=>{if(robot&&!ghost){
  previewModel=robot.clone();
- ghost=createGhost(0x27c9ff);draftGhost=createGhost(0x27c9ff);
+ ghost=workspace.createGhost(robot,0x27c9ff);draftGhost=workspace.createGhost(robot,0x27c9ff);
  // 一种颜色（点动青）：同一时刻只有一个虚影可见。
  // Compile both preview variants during model loading, before a ROS session can own a draft.
- renderer.compile(scene,camera);
+ workspace.compile();
  ghost.setJointValues(targets);showGhostArm(side);updateGhostVisibility();
 }status(meshErrors.length?"部分模型网格未加载，请查看日志":"官方 1.0 模型已就绪，连接 ROS 后同步姿态");window.modelReady=meshErrors.length===0;};
-function createGhost(color){
- const model=robot.clone();
- const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.24,depthWrite:false,depthTest:false});
- model.traverse(o=>{if(o.isMesh){o.material=material;o.renderOrder=4;}if(o.type==='AxesHelper')o.visible=false;});
- scene.add(model);return model;
-}
 function updateGhostVisibility(){
  const enabled=$('ghost').checked,hasDraft=!!jog?.session.goal,numeric=motionMode==='numeric',path=!!plan;
  if(draftGhost){
@@ -87,20 +63,21 @@ function updateGhostVisibility(){
  }
  if(ghost)ghost.visible=enabled&&(numeric||path);
 }
-function showGhostArm(arm,model=ghost){
- model?.traverse(mesh=>{
-  if(!mesh.isMesh)return;
-  let link=mesh.parent;while(link&&!link.isURDFLink)link=link.parent;
-  mesh.visible=!!link?.name.startsWith(`openarm_${arm}_`);
- });
-}
-const armNames=()=>Array.from({length:7},(_,i)=>"openarm_"+side+"_joint"+(i+1));
+function showGhostArm(arm,model=ghost){showRobotArm(model,arm);}
+const armNames=(arm=side)=>Array.from({length:7},(_,i)=>"openarm_"+arm+"_joint"+(i+1));
 function invalidate(message="目标已变化，请重新规划。",keepCartesian=false){planningEpoch++;plan=null;trail.visible=false;if(!keepCartesian){cartesianPreview?.clear();ghost?.setJointValues(targets);jog?.reset('',false);}else if(jog?.session.phase==='planned'){jog.session.phase='draft';jog.session.reason='';}if(keepCartesian&&!jog?.session.goal)ghost?.setJointValues(actual);$("plan-info").textContent=message;updateButtons();}
 function buildSliders(){rows.clear();$("joints").replaceChildren();for(const name of armNames()){if(!limits[name])continue;const row=document.createElement("div");row.className="joint";const label=document.createElement("label"),input=document.createElement("input"),readout=document.createElement("div"),target=document.createElement("span"),feedback=document.createElement("small");label.textContent="J"+name.slice(-1);label.htmlFor=name;input.id=name;input.type="range";input.min=limits[name].lower;input.max=limits[name].upper;input.step=0.005;input.value=targets[name]??0;input.setAttribute("aria-label",(side==="left"?"左臂":"右臂")+label.textContent+"目标角度");readout.className="readout";readout.append(target,feedback);input.oninput=()=>{targets[name]=Number(input.value);invalidate();ghost?.setJointValues(targets);updateReadouts();};row.append(label,input,readout);$("joints").append(row);rows.set(name,{input,target,feedback});}updateReadouts();}
 function updateReadouts(){telemetry.render();for(const [name,row] of rows){row.target.textContent=((targets[name]??0)*180/Math.PI).toFixed(1)+"°";row.feedback.textContent=Number.isFinite(actual[name])?(actual[name]*180/Math.PI).toFixed(1)+"° 实际":"— 实际";row.input.value=targets[name]??0;}}
-function tcpPose(arm,model=robot){model.updateMatrixWorld(true);const tcp=model.links["openarm_"+arm+"_hand_tcp"];if(!tcp)throw Error("模型缺少夹爪 TCP");const p=tcp.getWorldPosition(new THREE.Vector3()),q=tcp.getWorldQuaternion(new THREE.Quaternion());return {position:p,orientation:{x:q.x,y:q.y,z:q.z,w:q.w}}}
+function tcpPose(arm,model=robot){return robotTcpPose(model,arm);}
 function updateTcp(fill){if(!robot)return;for(const arm of ["left","right"]){const {position:p}=tcpPose(arm);$("tcp-"+arm).textContent=`X ${(p.x*1000).toFixed(1)}  Y ${(p.y*1000).toFixed(1)}  Z ${(p.z*1000).toFixed(1)}`;if(!feedback.fresh(arm))$("tcp-"+arm).textContent="等待新鲜 ROS 反馈";if(fill&&arm===side){$("x").value=p.x.toFixed(4);$("y").value=p.y.toFixed(4);$("z").value=p.z.toFixed(4);}}}
-function sync(){Object.assign(targets,actual);showGhostArm(side);ghost?.setJointValues(targets);invalidate("已同步 ROS 实际姿态，请设置目标后规划。");updateReadouts();updateTcp(true);targetMarker.visible=false;}
+function sync(){
+ const names=['left','right'].flatMap(arm=>armNames(arm));
+ const next=jointTargetsFromFeedback(actual,names,limits),adjusted=names.filter(name=>next[name]!==actual[name]);
+ Object.assign(targets,next);showGhostArm(side);ghost?.setJointValues(targets);
+ const message=adjusted.length?`已同步；${adjusted.join('、')} 的微小越界目标已收回合法边界，实际反馈保持原值，请检查目标后规划。`:"已同步 ROS 实际姿态，请设置目标后规划。";
+ invalidate(message);if(adjusted.length)log(message);
+ updateReadouts();updateTcp(true);targetMarker.visible=false;
+}
 function switchArm(arm){if(busy||home?.running)return;if(jog?.queueArm(arm))return;power.hideConfirm();side=arm;showGhostArm(side);power.render();$("arm-left").classList.toggle("selected",arm==="left");$("arm-right").classList.toggle("selected",arm==="right");invalidate("已切换手臂，请检查该臂目标后规划。");buildSliders();updateTcp(true);targetMarker.visible=false;for(const a of ["left","right"])$("arm-"+a).setAttribute("aria-pressed",String(a===side));log("当前受控："+(side==="left"?"左臂":"右臂"));}
 function fresh(){return feedback.fresh("left")&&feedback.fresh("right")}
 function switchMotionMode(next){
@@ -120,17 +97,9 @@ $("connect").disabled=busy||!!home?.running;const inputLocked=busy||!!home?.runn
 const ctrl=modeControls(motionMode,{ready,inputLocked}),switching=canSwitchMode({busy,executing:!!execution,homing:!!home?.running});
 for(const [mode,pillId] of [['numeric','motion-mode-joint'],['jog','motion-mode-jog']]){const pill=$(pillId),active=motionMode===mode;pill.disabled=!switching;pill.classList.toggle('selected',active);pill.setAttribute('aria-pressed',String(active));$(pillId+'-label').textContent=modeLabel(mode);$('motion-'+mode).hidden=!active;$('motion-'+mode).toggleAttribute('inert',!active);}
 $("plan-joint").disabled=!ctrl.numeric.planJoint;$("plan-xyz").disabled=!ctrl.numeric.planXyz;$("execute").disabled=!ready||!plan;$("cancel").disabled=!execution;$("sync").disabled=!ctrl.numeric.sync||!fresh();$("arm-left").disabled=busy||!!home?.running;$("arm-right").disabled=busy||!!home?.running;for(const row of rows.values())row.input.disabled=!ctrl.numeric.inputs;for(const id of ["x","y","z"])$(id).disabled=!ctrl.numeric.inputs;jog?.render();home?.render();updateRosStatus();}
-async function verify(){verified=false;power.render();updateButtons();validateBridge(await ros.call("/rosbridge_websocket/get_parameters",{names:["send_action_goals_in_new_thread"]}));const [urdf,hardware,semantic]=await Promise.all([ros.call("/robot_state_publisher/get_parameters",{names:["robot_description"]}),ros.call("/controller_manager/list_hardware_components"),ros.call("/move_group/get_parameters",{names:["robot_description_semantic"]})]);const xml=urdf.values?.[0]?.string_value??"";if(!xml.includes("openarm_v1.0")&&!xml.includes("v10.urdf"))throw Error("ROS 当前不是 1.0，请切换 arm_type:=v1.0");const mode=hardwareMode(hardware.component??[]);const liveDoc=new DOMParser().parseFromString(xml,"application/xml");
-const liveRoot=liveDoc.documentElement,localRoot=robot.urdfRobotNode;
-const liveJoints=[...liveRoot.children].filter(e=>e.tagName==="joint"),localJoints=[...localRoot.children].filter(e=>e.tagName==="joint");
-if(liveJoints.length!==localJoints.length)throw Error("ROS 与网页关节数量不同，请更新模型");
-for(const local of localJoints){const name=local.getAttribute("name"),live=liveJoints.find(e=>e.getAttribute("name")===name);
-if(!live||live.getAttribute("type")!==local.getAttribute("type"))throw Error("ROS 与网页关节结构不同："+name);
-for(const [tag,attr,fallback,numeric] of [["parent","link","",false],["child","link","",false],["origin","xyz","0 0 0",true],["origin","rpy","0 0 0",true],["axis","xyz","1 0 0",true],["limit","lower","0",true],["limit","upper","0",true],["mimic","joint","",false],["mimic","multiplier","1",true],["mimic","offset","0",true]]){
-const a=live.querySelector(":scope > "+tag)?.getAttribute(attr)??fallback,b=local.querySelector(":scope > "+tag)?.getAttribute(attr)??fallback;
-if(numeric){const x=a.trim().split(/\s+/).map(Number),y=b.trim().split(/\s+/).map(Number);if(x.length!==y.length||x.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(y[i])||Math.abs(v-y[i])>1e-5))throw Error("ROS 与网页坐标或限位不同："+name);}
-else if(a!==b)throw Error("ROS 与网页装配关系不同："+name);}}
-const srdf=semantic.values?.[0]?.string_value??"";if(!srdf.includes("left_arm")||!srdf.includes("right_arm"))throw Error("MoveIt 双臂规划组不存在");
+async function verify(){
+ verified=false;power.render();updateButtons();
+ const {mode,srdf}=await verifyRobot(ros,robot.urdfRobotNode);
 controlMode=mode;
 $('power-details-label').textContent=mode==='real'?'实机 · 双臂 ROS 状态':'虚拟硬件 · 缓冲流程与双臂状态';
 $('power-description').textContent=mode==='real'?'当前显示 ROS 生命周期状态，不代表电机供电或抱闸反馈。断电会先受控回到零位再断电，上电后停在零位（本版本不再自动回到下电前的位置）；是否可用以按钮状态为准。一臂断电时只有该臂被禁止运动，另一臂仍可规划与点动，但断电臂的姿态不可信，碰撞检查不可靠。':'下电先停止轨迹、连续确认静止，再失能；上电保持当前位置。操作包括同臂夹爪，可能停止另一臂的轨迹。伺服灯表示虚拟控制器使能，不代表实机供电。抱闸尚未接入。';
@@ -210,7 +179,7 @@ async function makePlan(kind,cartesianGoal=null){
  }catch(error){if(epoch===planningEpoch){plan=null;trail.visible=false;if(ghostTarget)draftGhost?.setJointValues({...actual,...ghostTarget});status(error.message);$('plan-info').textContent=error.message;}if(cartesianGoal)throw error;}
  finally{busy=false;updateButtons();}
 }
-function drawTrail(){showGhostArm(plan.side);const points=[];for(const p of plan.trajectory.joint_trajectory.points){ghost.setJointValues(actual);plan.trajectory.joint_trajectory.joint_names.forEach((n,i)=>ghost.setJointValue(n,p.positions[i]));ghost.updateMatrixWorld(true);points.push(ghost.links["openarm_"+plan.side+"_hand_tcp"].getWorldPosition(new THREE.Vector3()));}trail.geometry.dispose();trail.geometry=new THREE.BufferGeometry().setFromPoints(points);trail.visible=true;}
+function drawTrail(){workspace.drawTrail(plan,ghost,actual);}
 async function execute(){
  if(!plan||busy||jog.locked||!power.canMove(side))return;
  const selected=plan,epoch=planningEpoch;busy=true;updateButtons();
@@ -229,7 +198,11 @@ $("connect").onclick=()=>{if(ros.connected){jog.disconnect();ros.close();power.d
 $("arm-left").onclick=()=>switchArm("left");$("arm-right").onclick=()=>switchArm("right");$("sync").onclick=sync;$("plan-joint").onclick=()=>makePlan("joint");$("plan-xyz").onclick=()=>makePlan("xyz");$("execute").onclick=()=>execute();$("motion-mode-joint").onclick=()=>switchMotionMode('numeric');$("motion-mode-jog").onclick=()=>switchMotionMode('jog');$("cancel").onclick=()=>{if(execution){cancellation.request();status("已请求停止当前 MoveIt 轨迹，等待 ROS 执行结果");}};
 for(const id of ["x","y","z"])$(id).oninput=()=>{if(plan&&plan.source!=='jog')invalidate('下方坐标目标已变化，请重新规划。',true);};$("reset-view").onclick=resetView;$("axes").onchange=()=>axisHelpers.forEach(a=>a.visible=$("axes").checked);$("ghost").onchange=updateGhostVisibility;
 setInterval(()=>{power.render();updateTcp(false);if(execution&&ros.connected)cancellation.retry(execution);if(lastState&&!fresh()){$("data-status").textContent="关节数据已超过 2.5 秒未更新";invalidate('关节反馈已过期，请重新同步和规划。');}if(plan&&!busy&&controlMode==='real'&&Date.now()-plan.createdAt>=30000)invalidate('规划已超过 30 秒，请重新规划。');updateButtons();},500);
-function animate(now){requestAnimationFrame(animate);if(plan&&ghost&&plan.source!=='jog'){const jt=plan.trajectory.joint_trajectory,points=jt.points,duration=points.at(-1).time_from_start.sec+points.at(-1).time_from_start.nanosec/1e9,t=((now-previewTime)/1000)%(duration+1);let i=points.findIndex(p=>p.time_from_start.sec+p.time_from_start.nanosec/1e9>=t);if(i<0)i=points.length-1;const b=points[i],a=points[Math.max(0,i-1)],ta=a.time_from_start.sec+a.time_from_start.nanosec/1e9,tb=b.time_from_start.sec+b.time_from_start.nanosec/1e9,alpha=tb>ta?THREE.MathUtils.clamp((t-ta)/(tb-ta),0,1):1;ghost.setJointValues(actual);jt.joint_names.forEach((n,j)=>ghost.setJointValue(n,THREE.MathUtils.lerp(a.positions[j],b.positions[j],alpha)));}controls.update();renderer.render(scene,camera);}requestAnimationFrame(animate);updateButtons();
+function animate(now){
+ requestAnimationFrame(animate);
+ workspace.render({plan,ghost,actual,previewTime,now});
+}
+requestAnimationFrame(animate);updateButtons();
 window.openarmDebug={get planningSpeed(){return planningSpeed()},get motionMode(){return motionMode},get robot(){return robot},get ghost(){return ghost},get draftGhost(){return draftGhost},get pathGhost(){return ghost},get actual(){return actual},get verified(){return verified},get plan(){return plan},get busy(){return busy},get power(){return power.state},get jog(){return jog}};
 let historyConnection=null;
 window.addEventListener('pagehide',()=>{

@@ -1,0 +1,11 @@
+/* Control surfaces share the same spacing and states as the live workspace. */
+.view-head #model-status { margin-left: auto; }
+.home-actions button { min-height: 36px; padding: 5px 9px; flex-shrink: 0; font-size: 11px; }
+#home-progress:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); background: #edf4f1; color: #27695b; font-size: 11px; }
+#home-stop { min-height: 30px; font-size: 11px; }
+#home-confirm { width: 380px; max-width: calc(100% - 32px); margin: auto; padding: 22px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: #fff; box-shadow: 0 16px 48px #162e3d26; }
+#home-confirm::backdrop { background: #172f3c66; }
+#home-confirm h2 { margin: 0; font-size: 16px; }
+#home-confirm p { margin: 14px 0 20px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+#home-confirm > div { display: flex; justify-content: flex-end; gap: 8px; }
+@media(max-width:600px){ .view-head #model-status { display:none; } .home-actions button { min-height:44px; } }

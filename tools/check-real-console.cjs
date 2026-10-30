@@ -104,9 +104,45 @@ async function assertGhostArm(page,arm,preview='ghost'){
   await page.waitForLoadState('networkidle');await page.waitForFunction(()=>window.modelReady);
   await page.locator('#connect').click();
   await page.waitForFunction(()=>openarmDebug.verified&&!document.querySelector('#plan-joint').disabled);
+  // The power lamp observes measured motion, including noise and feedback loss.
+  await page.waitForFunction(()=>document.querySelector('#power-moving').dataset.state==='stopped');
+  await page.evaluate(()=>{
+   let step=0;
+   window.motionTimer=setInterval(()=>{jointPositions.openarm_left_joint1=++step%2?.0006:-.0006;},90);
+  });
+  await page.waitForTimeout(1600);
+  assert.equal(await page.locator('#power-moving').getAttribute('data-state'),'stopped','Bounded feedback noise must not look like continued motion');
+  await page.evaluate(()=>{
+   clearInterval(window.motionTimer);
+   window.motionTimer=setInterval(()=>{jointPositions.openarm_left_joint1+=.001;},100);
+  });
+  await page.waitForFunction(()=>document.querySelector('#power-moving').dataset.state==='moving');
+  await page.evaluate(()=>{clearInterval(window.motionTimer);jointPositions.openarm_left_joint1=0;});
+  await page.waitForFunction(()=>document.querySelector('#power-moving').dataset.state==='stopped');
+  await page.evaluate(()=>clearInterval(protocol.jointTimer));
+  await page.waitForFunction(()=>document.querySelector('#power-moving').dataset.state==='unknown');
+  await page.evaluate(()=>{protocol.jointTimer=setInterval(()=>protocol.joints(),100);});
+  await page.waitForFunction(()=>document.querySelector('#power-moving').dataset.state==='stopped');
+  assert.equal(await page.evaluate(()=>sent.some(d=>d.op==='send_action_goal'||d.op==='publish')),false,'Motion observation must not issue movement commands');
   assert.equal(await page.locator('#hardware-mode').innerText(),modeLabel('left'));
   assert.equal(await page.locator('#speed,#speed-value,.speed').count(),0);
   assert.equal(await page.evaluate(()=>openarmDebug.planningSpeed),mode==='real'?.05:.15);
+  // A small negative J4 reading near zero must not become an invalid goal.
+  await page.locator('#arm-right').click();
+  await page.evaluate(()=>{jointPositions.openarm_right_joint4=-.0005722133211261138;protocol.joints();});
+  await page.locator('#sync').click();
+  assert.equal(await page.evaluate(()=>openarmDebug.actual.openarm_right_joint4),-.0005722133211261138,'Preserve raw feedback');
+  assert.equal(await page.locator('#openarm_right_joint4').evaluate(el=>el.parentElement.querySelector('.readout span').textContent),'0.0°','The synchronized goal must fit the real joint limit');
+  await page.locator('#plan-joint').click();
+  await page.waitForFunction(()=>!!openarmDebug.plan);
+  assert.equal(await page.evaluate(()=>planningRequest.args.motion_plan_request.goal_constraints[0].joint_constraints.find(j=>j.joint_name==='openarm_right_joint4').position),0);
+  assert.equal(await page.evaluate(()=>planningRequest.args.motion_plan_request.start_state.joint_state.position[planningRequest.args.motion_plan_request.start_state.joint_state.name.indexOf('openarm_right_joint4')]),-.0005722133211261138,'Never change the measured start state');
+  assert.equal(await page.evaluate(()=>sent.some(d=>d.op==='send_action_goal')),false,'Planning must not execute');
+  await page.evaluate(()=>{jointPositions.openarm_right_joint4=0;protocol.joints();});
+  await page.locator('#sync').click();
+  // Later checks start with a clean command history and the original arm.
+  await page.evaluate(()=>{sent.length=0;});
+  await page.locator('#arm-left').click();
   for(const id of ['power-on','power-off'])if(mode==='real')assert.equal(await page.locator('#'+id).isDisabled(),true,id);
   if(mode==='real')assert.ok((await page.locator('#power-description').textContent()).includes('一臂断电时只有该臂被禁止运动'),'Real mode must describe the per-arm interlock');
   assert.equal(await page.locator('#power-runbook').isVisible(),false,'Detailed workflow starts collapsed');

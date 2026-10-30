@@ -1,5 +1,9 @@
 import {validatePositions} from "./motion.js";
 
+// Display only: tolerate bounded position noise over one second. Power-off
+// stillness checks remain in the ROS coordinator and do not use this lamp.
+const motionWindow=1000,motionFreshness=500,motionPositionRange=0.003;
+
 export class JointFeedback {
  constructor(){this.clear();}
  update(names,positions,now=Date.now(),message={}){
@@ -12,10 +16,14 @@ export class JointFeedback {
    });
   }
   for(const [name,value] of Object.entries(values)){
-   if(Number.isFinite(this.positions[name])&&now-this.received[name]<2500){
-    this.compared[name]=now;
-    if(Math.abs(value-this.positions[name])>0.0001)this.moved[name]=now;
-   }else{delete this.compared[name];delete this.moved[name];}
+   let samples=this.motionSamples[name];
+   if(!samples||now-this.received[name]>=motionFreshness||now<this.received[name])samples=[];
+   if(samples.at(-1)?.at===now)samples.pop();
+   samples.push({at:now,value});
+   // Keep the sample just before the window boundary so a complete window
+   // remains available even when ROS delivery is not exactly periodic.
+   while(samples.length>1&&samples[1].at<=now-motionWindow)samples.shift();
+   this.motionSamples[name]=samples;
    this.positions[name]=value;this.received[name]=now;
   }
   return {...this.positions};
@@ -25,8 +33,15 @@ export class JointFeedback {
  }
  motion(arm,now=Date.now()){
   const names=Array.from({length:7},(_,i)=>`openarm_${arm}_joint${i+1}`);
-  if(!this.fresh(arm,now)||names.some(n=>this.compared[n]===undefined||now-this.compared[n]>=2500))return "unknown";
-  return names.some(n=>this.moved[n]!==undefined&&now-this.moved[n]<400)?"moving":"stopped";
+  if(!this.fresh(arm,now)||names.some(n=>now-this.received[n]>=motionFreshness))return "unknown";
+  const windows=names.map(n=>this.motionSamples[n]);
+  if(windows.some(samples=>samples.length<2))return "unknown";
+  if(windows.some(samples=>{
+   let min=Infinity,max=-Infinity;
+   for(const sample of samples){min=Math.min(min,sample.value);max=Math.max(max,sample.value);}
+   return max-min>motionPositionRange;
+  }))return "moving";
+  return windows.every(samples=>samples.at(-1).at-samples[0].at>=motionWindow)?"stopped":"unknown";
  }
  measurement(name,field,now=Date.now()){
   if(this.received[name]===undefined)return {state:'waiting',value:null};
@@ -34,7 +49,7 @@ export class JointFeedback {
   const value=(field==='position'?this.positions:this[field])?.[name];
   return Number.isFinite(value)?{state:'live',value}:{state:'missing',value:null};
  }
- clear(){this.positions={};this.velocity={};this.effort={};this.received={};this.compared={};this.moved={};}
+ clear(){this.positions={};this.velocity={};this.effort={};this.received={};this.motionSamples={};}
 }
 
 export function planPowerValid(generation,state){
