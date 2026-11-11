@@ -1,0 +1,67 @@
+"""Read one USB camera for the workbench preview without controlling the robot."""
+
+import subprocess
+import threading
+import time
+
+
+def split_jpegs(data, limit=4 * 1024 * 1024):
+    frames = []
+    while True:
+        start = data.find(b'\xff\xd8')
+        if start < 0:
+            return frames, data[-1:] if data.endswith(b'\xff') else b''
+        data = data[start:]
+        end = data.find(b'\xff\xd9', 2)
+        if end < 0:
+            return frames, data if len(data) <= limit else b''
+        frames.append(data[:end + 2])
+        data = data[end + 2:]
+
+
+class CameraPreview:
+    def __init__(self, device):
+        self.device = device
+        self.frame = None
+        self.received = 0
+        self.lock = threading.Lock()
+        self.process = None
+
+    def __enter__(self):
+        if not self.device:
+            return self
+        self.process = subprocess.Popen([
+            'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
+            '-f', 'v4l2', '-input_format', 'mjpeg', '-video_size', '800x600', '-i', self.device,
+            '-vf', 'fps=5', '-q:v', '4',
+            '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._read, daemon=True).start()
+        return self
+
+    def _read(self):
+        pending = b''
+        while self.process and self.process.stdout:
+            chunk = self.process.stdout.read(16384)
+            if not chunk:
+                break
+            frames, pending = split_jpegs(pending + chunk)
+            if frames:
+                with self.lock:
+                    self.frame = frames[-1]
+                    self.received = time.monotonic()
+
+    def latest(self):
+        with self.lock:
+            if self.frame and time.monotonic() - self.received < 2:
+                return self.frame
+        return None
+
+    def __exit__(self, *_):
+        if self.process:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)

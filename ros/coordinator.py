@@ -80,7 +80,7 @@ class Coordinator(Node):
     def state_json(self):
         with self.guard:
             data=dict(self.snapshot); owner=self.gate.current(); data["busy"]=owner is not None; data["owner"]=owner
-            data['jog']=self.jog.status();data['features']={'cartesian_jog':'official-ik-servo-v1'}
+            data['jog']=self.jog.status();data['features']={'cartesian_jog':'official-ik-servo-v1','gripper':{a:True for a in ('left','right')}}
             if time.time()-data.get("checked_at",0)>3: data["ready"]=False
             return json.dumps(data,ensure_ascii=False)
     def get_status(self,req,res): res.success=True;res.message=self.state_json();return res
@@ -177,8 +177,8 @@ class Coordinator(Node):
         return CancelResponse.ACCEPT
     def validate_motion(self,goal):
         jt=goal.trajectory.joint_trajectory; names=list(jt.joint_names)
-        arm=next((a for a in ("left","right") if set(names)==set(joint_names(a)[:7]) and len(names)==7),None)
-        if arm is None or not jt.points or goal.trajectory.multi_dof_joint_trajectory.points: raise ValueError("只允许单臂七关节规划路径")
+        arm=next((a for a in ("left","right") if (set(names)==set(joint_names(a)[:7]) and len(names)==7) or names==[joint_names(a)[7]]),None)
+        if arm is None or not jt.points or goal.trajectory.multi_dof_joint_trajectory.points: raise ValueError("只允许单臂七关节或单夹爪规划路径")
         hw,ct=self.read_state()
         if arm_state(arm,hw,ct)!="on": raise ValueError("目标臂未使能")
         for a in ("left","right"): self.joints.pose(a,time.monotonic())
@@ -187,14 +187,14 @@ class Coordinator(Node):
         previous=-1
         for p in jt.points:
             seconds=p.time_from_start.sec+p.time_from_start.nanosec/1e9
-            if len(p.positions)!=7 or seconds<=previous or seconds>120: raise ValueError("路径时间或维度无效")
+            if len(p.positions)!=len(names) or seconds<=previous or seconds>120: raise ValueError("路径时间或维度无效")
             previous=seconds
             for values in (p.velocities,p.accelerations,p.effort):
-                if values and (len(values)!=7 or any(not math.isfinite(v) for v in values)):raise ValueError("路径导数或力矩数据无效")
+                if values and (len(values)!=len(names) or any(not math.isfinite(v) for v in values)):raise ValueError("路径导数或力矩数据无效")
             for n,v in zip(names,p.positions):
                 if not math.isfinite(v) or n not in limits or not limits[n][0]<=v<=limits[n][1]: raise ValueError("路径超出限位")
         pose=self.joints.pose(arm,time.monotonic())
-        if any(abs(pose[n]-v)>0.025 for n,v in zip(names,jt.points[0].positions)): raise ValueError("轨迹起点已过期")
+        if any(abs(pose[n]-v)>(.0001 if 'finger' in n else .025) for n,v in zip(names,jt.points[0].positions)): raise ValueError("轨迹起点已过期")
     def execute(self,goal):
         result=ExecuteTrajectory.Result();result.error_code.val=-1; uncertain=False
         try:

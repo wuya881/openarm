@@ -1,0 +1,100 @@
+OpenArm ROS 网页控制部署（Ubuntu 22.04）
+更新：2026-11-09
+
+用途：在算控平台安装 ROS 2 Humble，运行 OpenArm ROS 网页控制台。此方案与绿色 Dora VR 实机是两套控制链路，不能同时控制机械臂。
+
+重要：此前左臂在 ROS 和 Dora 下都没有回应，原因尚未查明。以下先安装和检查，不启动实机驱动，不执行机械臂运动。启动实机前须由技术人员解决左臂通信并核对 1.0 配置。
+
+一、需要准备什么
+
+1. Ubuntu 22.04 平台联网；U 盘上的 openarm-web-ros.zip、openarm-ros-web-frontend.zip 复制到 Ubuntu 主文件夹。
+2. ROS 2 Humble、MoveIt、rosbridge 从网络安装，命令见下方。
+3. 之前实际跑通的 OpenArm 1.0 ROS 工作空间 ~/ros2_ws 和硬件驱动覆盖层 ~/openarm-official-compare 的源码、版本和配置，还需从原虚拟机取得。U 盘现有两个 ZIP 不包含完整的这两套环境。若旧虚拟机是 x86_64 而平台是 aarch64，不能直接沿用其编译好的 install，需在平台用相同源码和配置重新编译。未拿到原环境前，不能保证控制实机。
+
+二、安装 ROS 2 Humble（终端 1，只需首次）
+
+先查看系统：
+
+cat /etc/os-release
+uname -m
+
+确认 Ubuntu 22.04 后继续。首次安装需要网络和管理员密码，遇到错误停止并保存第一条错误。官方提示新安装的 22.04 需先更新 systemd/udev 等系统包，否则安装依赖可能移除系统关键包；升级前请由平台维护人员确认。
+
+sudo apt update
+sudo apt install -y locales software-properties-common curl
+sudo locale-gen en_US en_US.UTF-8
+export LANG=en_US.UTF-8
+sudo add-apt-repository -y universe
+sudo apt update
+ROS_APT_SOURCE_VERSION=$(curl -fsSL https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F 'tag_name' | awk -F '"' '{print $4}')
+echo "$ROS_APT_SOURCE_VERSION"
+
+上面必须显示版本号；空白时检查网络，不要继续。然后执行：
+
+curl -fL -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo ${UBUNTU_CODENAME:-${VERSION_CODENAME}})_all.deb"
+sudo dpkg -i /tmp/ros2-apt-source.deb
+sudo apt update
+sudo apt install -y ros-humble-desktop ros-humble-moveit ros-humble-rosbridge-server ros-dev-tools unzip
+
+验证：
+
+source /opt/ros/humble/setup.bash
+ros2 pkg prefix rosbridge_server
+ros2 pkg prefix moveit_ros_move_group
+
+两条均显示 /opt/ros/humble 下的路径，说明对应软件包可找到。
+
+三、部署本项目网页及协调服务
+
+先把 U 盘中的两个 ZIP 复制到 Ubuntu 主文件夹。下面会将网页解压到独立目录，将协调服务解压到 openarm-web-ros；若同名目录已有其他版本，请先手动备份。
+
+mkdir -p ~/openarm-ros-web-frontend ~/openarm-web-ros
+unzip -o ~/openarm-ros-web-frontend.zip -d ~/openarm-ros-web-frontend
+unzip -o ~/openarm-web-ros.zip -d ~/openarm-web-ros
+ls ~/openarm-ros-web-frontend/index.html ~/openarm-web-ros/start-real.sh
+
+看到两个路径说明文件已解压；这一步没有安装 OpenArm 硬件驱动。
+
+四、打开网页（终端 1）
+
+cd ~/openarm-ros-web-frontend
+python3 -m http.server 5173 --bind 127.0.0.1
+
+保持终端运行，在平台自己的浏览器打开 http://127.0.0.1:5173/。网页出现只代表前端能打开，不代表已连接机械臂。
+
+五、启动 rosbridge（终端 2）
+
+source /opt/ros/humble/setup.bash
+export ROS_DOMAIN_ID=42 ROS_LOCALHOST_ONLY=1
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml send_action_goals_in_new_thread:=true
+
+保持终端运行；网页连接地址输入 ws://127.0.0.1:9090。未启动 OpenArm 驱动和协调服务时，机械臂规划和执行不可用。
+
+六、检查 OpenArm 原工作空间和覆盖层（终端 3，只读）
+
+ls ~/ros2_ws/install/setup.bash ~/openarm-official-compare/install/local_setup.bash
+
+若提示文件不存在：需要从原虚拟机取得已验证的 OpenArm 1.0 工作空间和覆盖层源码，并在当前平台按实际架构编译；不要用 Dora 配置替换，也不要猜测电机或 CAN 参数。已有文件也不等于版本、架构、配置已经核对。
+
+完成迁移后，在终端检查（不启动机械臂）：
+
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+source ~/openarm-official-compare/install/local_setup.bash
+export ROS_DOMAIN_ID=42 ROS_LOCALHOST_ONLY=1
+ros2 pkg prefix openarm_hardware
+ros2 pkg prefix openarm_bimanual_moveit_config
+
+第一条应输出当前用户主目录下的 openarm-official-compare/install/openarm_hardware，第二条应找到 MoveIt 配置。错误时保留输出，不要继续实机启动。
+
+七、实机后续步骤
+
+左臂不回应的问题解决后，技术人员核对左右 CAN 实际接线、1.0 电机与夹爪配置、原工作空间、覆盖层、急停及启动姿态。旧 ROS 手册曾记录左 can0、右 can1；现场 Dora 配置曾显示相反，不能直接照搬。原 ROS demo 启动会使能并回零双臂，不要在未验收情况下执行。
+
+经现场确认后，沿用 U 盘 OpenArm-ROS实机启动与使用.md 的官方 demo 流程，再在独立终端运行 bash ~/openarm-web-ros/start-real.sh 启动协调服务。该脚本要求已验证的 openarm-official-compare 覆盖层。Dora 实机与 ROS 硬件驱动不能同时运行。
+
+ROS 官方安装来源：
+https://github.com/ros2/ros2_documentation/blob/humble/source/Installation/Ubuntu-Install-Debs.rst
+https://github.com/ros2/ros2_documentation/blob/humble/source/Installation/_Apt-Repositories.rst
+
+本说明只按项目现有记录整理，尚未在新的算控平台验证安装和实机。

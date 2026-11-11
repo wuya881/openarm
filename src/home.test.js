@@ -4,12 +4,17 @@ import {HomeSequence,homeTargets} from './home.js';
 
 const names=arm=>Array.from({length:7},(_,i)=>`openarm_${arm}_joint${i+1}`);
 const limits=Object.fromEntries(['left','right'].flatMap(arm=>names(arm)).map(name=>[name,{lower:-2,upper:2}]));
+for(const arm of ['left','right'])limits[`openarm_${arm}_finger_joint1`]={lower:0,upper:.044};
 const states=['left','right'].map(arm=>({group:`${arm}_arm`,name:'home',joints:names(arm).map(name=>({name,value:'0'}))}));
 const target=Object.fromEntries(Object.keys(limits).map(name=>[name,0]));
+for(const arm of ['left','right']){
+ target[`openarm_${arm}_finger_joint1`]=0;
+ for(const [name,value] of [['open','.044'],['closed','0']])states.push({group:`${arm}_gripper`,name,joints:[{name:`openarm_${arm}_finger_joint1`,value}]});
+}
 function fixture(){
  const context={ready:true,session:'s',generation:1,actual:Object.fromEntries(Object.keys(limits).map(name=>[name,.3]))};
  const events=[];
- const home=new HomeSequence({getContext:async()=>context,plan:async arm=>{events.push(`plan-${arm}`);return arm;},execute:async arm=>{events.push(`execute-${arm}`);},stop:()=>events.push('stop')});
+ const home=new HomeSequence({getContext:async()=>context,plan:async arm=>{events.push(`plan-${arm}`);return arm;},execute:async arm=>{events.push(`execute-${arm}`);},confirm:async()=>{},restoreGripper:async()=>{},stop:()=>events.push('stop')});
  return {home,context,events};
 }
 
@@ -71,5 +76,28 @@ test('invalid home arm selection never starts planning or execution',async()=>{
   const {home,events}=fixture();
   await assert.rejects(home.run(target,arms));
   assert.deepEqual(events,[]);assert.equal(home.running,false);
+ }
+});
+
+test('controller success with a bent wrist must fail home and never move the next arm',async()=>{
+ const {home,events}=fixture();home.confirm=async arm=>{events.push(`confirm-${arm}`);throw Error('J6 未到位');};
+ await assert.rejects(home.run(target),/J6/);
+ assert.deepEqual(events,['plan-left','execute-left','confirm-left']);assert.equal(home.phase,'failed');
+});
+test('even already-home feedback must be confirmed before reporting home complete',async()=>{
+ const {home,context,events}=fixture();context.actual={...target};home.confirm=async arm=>events.push(`confirm-${arm}`);
+ await home.run(target);assert.deepEqual(events,['confirm-left','confirm-right']);
+});
+
+test('each arm restores its gripper after joint arrival and before the next arm moves',async()=>{
+ const {home,events}=fixture();home.restoreGripper=async(arm,targets)=>{events.push(`gripper-${arm}`);assert.equal(targets[`openarm_${arm}_finger_joint1`],0);};
+ await home.run(target);
+ assert.deepEqual(events,['plan-left','execute-left','gripper-left','plan-right','execute-right','gripper-right']);
+});
+test('gripper failure or cancellation prevents any next-arm restore',async()=>{
+ for(const cancel of [false,true]){
+  const {home,events}=fixture();home.restoreGripper=async()=>{if(cancel)home.cancel();else throw Error('夹爪未到位');};
+  await assert.rejects(home.run(target),cancel?/取消/:/夹爪/);
+  assert.ok(!events.includes('plan-right'));assert.notEqual(home.phase,'done');
  }
 });

@@ -1,7 +1,7 @@
 // Actual page layout, offline: opening any ROS connection is forbidden.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
+const {chromium}=require('C:/Users/Administrator/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
 (async()=>{
  const browser=await chromium.launch({headless:true,channel:'chrome'});
@@ -41,6 +41,10 @@ const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
      assert.ok(Math.abs(buttons[0].y-buttons[1].y)<=1&&Math.abs(buttons[0].height-buttons[1].height)<=1&&buttons[1].x>buttons[0].x,'Plan ghost and reset must share one horizontal row and height');
     }
     if(width>900){
+     if(width>=1440&&height>=900){
+      assert.ok(layout.model.height<=840,`Desktop workspace should be compact, got ${layout.model.height}px`);
+      assert.ok(layout.motion.bottom<=height+2,`Primary controls must fit the first desktop screen: ${layout.motion.bottom}px / ${height}px`);
+     }
      assert.equal(await page.locator('.control-column').count(),1,'Power and motion share a sticky right column');
      assert.deepEqual(await page.evaluate(()=>['.viewport','.control-column'].map(s=>{const c=getComputedStyle(document.querySelector(s));return [c.position,c.top,c.overflowY];})),[['sticky','12px','hidden'],['sticky','12px','visible']],'Both columns use the same sticky positioning without internal scrolling');
      assert.ok(Math.abs(layout.model.y-layout.power.y)<=2,'Model and power controls must share the first row');
@@ -69,7 +73,7 @@ const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
    }
   }
   assert.deepEqual(errors,[]);
-  const reportPath=process.env.OPENARM_LAYOUT_REPORT||'artifacts/layout-results.json';
+  const reportPath=process.env.OPENARM_LAYOUT_REPORT||'../_analysis/checkrun/workspace-layout-20261028.json';
   fs.mkdirSync(require('node:path').dirname(reportPath),{recursive:true});
   fs.writeFileSync(reportPath,JSON.stringify(results,null,2));
   console.log('CONSOLE_LAYOUT_PASS: 16 viewport/mode combinations; large model left, power above motion right; stable canvas; no planning speed slider, grouped scrolling, clipped controls or horizontal overflow. ROS connections disabled.');

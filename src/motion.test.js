@@ -29,3 +29,10 @@ test('同步只处理边界附近的小偏差，较大越界仍被严格拒绝',
  // Directly requested out-of-range targets do not receive a blanket tolerance.
  assert.throws(()=>buildJointConstraints({[name]:-.0006},[name],limits),/限位/);
 });
+test('successful motion keeps commanded wrist targets instead of adopting sagged feedback',()=>{
+ const targets={openarm_right_joint1:0,openarm_right_joint6:0,openarm_left_joint6:.4};
+ const actual={...targets,openarm_right_joint6:.12};
+ const trajectory={joint_trajectory:{joint_names:['openarm_right_joint1','openarm_right_joint6'],points:[{positions:[.5,0]}]}};
+ assert.deepEqual(motion.targetsAfterExecution(targets,trajectory),{openarm_right_joint1:.5,openarm_right_joint6:0,openarm_left_joint6:.4});
+ assert.equal(actual.openarm_right_joint6,.12);
+});

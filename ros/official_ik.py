@@ -32,7 +32,7 @@ def model_signature(xml):
     return tuple(sorted(structure(joint) for joint in robot.findall('joint')))
 
 
-def build_calculation_model(xml, destination):
+def build_calculation_model(xml, destination, dora_v1_tool_frame=False):
     import numpy as np
     from scipy.spatial.transform import Rotation
     robot = ET.fromstring(xml)
@@ -59,7 +59,11 @@ def build_calculation_model(xml, destination):
                           fullinertia=vector([matrix[0, 0], matrix[1, 1], matrix[2, 2], matrix[0, 1], matrix[0, 2], matrix[1, 2]]))
         for side in ('left', 'right'):
             if link_name == 'openarm_' + side + '_hand_tcp':
-                ET.SubElement(parent, 'site', name=side + '_ee_control_point', pos='0 0 0', size='.001')
+                attributes = {'name': side + '_ee_control_point', 'pos': '0 0 0', 'size': '.001'}
+                if dora_v1_tool_frame:
+                    # Dora's tool points along -Z; the v1 TCP points along +Z.
+                    attributes['quat'] = '0 1 0 0'
+                ET.SubElement(parent, 'site', **attributes)
         for joint in children.get(link_name, []):
             position, rpy = origin(joint); quat = Rotation.from_euler('xyz', rpy).as_quat()
             child_name = joint.find('child').get('link')

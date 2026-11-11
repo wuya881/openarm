@@ -7,13 +7,14 @@ import {RosConnection} from "./ros.js";
 import {CartesianTargetPanel} from "./cartesian-target-panel.js";
 import {CartesianPreview} from './cartesian-preview.js';
 import {HomePanel} from "./home-panel.js";
+import {gripperName,gripperTargets,gripperConstraints,gripperReady} from './gripper.js';
 import {PowerPanel} from "./power.js";
 import {JointFeedback,planPowerValid} from "./feedback.js";
 import {TelemetryPanel} from "./telemetry.js";
 import {executionOutcome,Cancellation} from "./execution.js";
 import {createRobotWorkspace,robotTcpPose,showRobotArm} from "./robot-workspace.js";
 import {verifyRobot} from "./robot-verification.js";
-import {startChanged,jointTargetsFromFeedback,buildJointConstraints,buildPoseConstraints,planRequest} from "./motion.js";
+import {startChanged,jointTargetsFromFeedback,targetsAfterExecution,buildJointConstraints,buildPoseConstraints,planRequest} from "./motion.js";
 import {cartesianPathConstraints,validateCartesianTrajectory} from './cartesian-path.js';
 import {canSwitchMode,modeControls,modeLabel} from "./motion-mode.js";
 const $=id=>document.getElementById(id);
@@ -24,6 +25,7 @@ let controlMode='mock';
 const planningSpeed=()=>controlMode==='real'?0.05:0.15;
 let planningEpoch=0;
 let motionMode='numeric';
+let gripperGoals={};
 const feedback=new JointFeedback();
 const telemetry=new TelemetryPanel(feedback,()=>side);
 const rows=new Map();
@@ -35,7 +37,7 @@ const {scene,axisHelpers,targetMarker,trail,resetView}=workspace;
 function updateWorkspaceLayout(){
  const workspace=document.querySelector('.motion-workspace');
  const workspaceTop=workspace.getBoundingClientRect().top+scrollY;
- document.documentElement.style.setProperty('--model-max-height',Math.max(360,Math.min(900,innerHeight-workspaceTop-12))+'px');
+ document.documentElement.style.setProperty('--model-max-height',Math.max(360,Math.min(760,innerHeight-workspaceTop-18))+'px');
 }
 const workspaceLayoutObserver=new ResizeObserver(updateWorkspaceLayout);
 workspaceLayoutObserver.observe(document.querySelector('.topbar'));
@@ -80,6 +82,13 @@ function sync(){
 }
 function switchArm(arm){if(busy||home?.running)return;if(jog?.queueArm(arm))return;power.hideConfirm();side=arm;showGhostArm(side);power.render();$("arm-left").classList.toggle("selected",arm==="left");$("arm-right").classList.toggle("selected",arm==="right");invalidate("已切换手臂，请检查该臂目标后规划。");buildSliders();updateTcp(true);targetMarker.visible=false;for(const a of ["left","right"])$("arm-"+a).setAttribute("aria-pressed",String(a===side));log("当前受控："+(side==="left"?"左臂":"右臂"));}
 function fresh(){return feedback.fresh("left")&&feedback.fresh("right")}
+function canGrip(){return !!(gripperGoals[side]&&gripperReady(power.state,side,feedback.measurement(gripperName(side),'position')));}
+function renderGripper(ready){
+ const measurement=feedback.measurement(gripperName(side),'position');
+ $('gripper-actual').textContent=measurement.state==='live'?`实际单指行程 ${(measurement.value*1000).toFixed(1)} mm`:'等待新鲜夹爪反馈';
+ for(const id of ['gripper-open','gripper-close'])$(id).disabled=!ready||!canGrip();
+ $('gripper-note').textContent=!gripperGoals[side]?'等待官方夹爪开合配置。':power.state?.features?.gripper?.[side]!==true?'协调服务未开放该夹爪，请更新服务并核实夹爪控制器。':'先规划再执行；位置控制，夹紧力未标定。';
+}
 function switchMotionMode(next){
  if(next===motionMode||!canSwitchMode({busy,executing:!!execution,homing:!!home?.running}))return;
  if(jog?.locked)jog.reset('已切换输入方式');
@@ -94,6 +103,7 @@ function updateButtons(){
 updateGhostVisibility();
 $("hardware-mode").textContent=controlMode==='real'?`实机 · ${side==='left'?'左臂':'右臂'}${power.state?.features?.trajectory?.[side]===true?'':'（仅反馈）'}`:'虚拟硬件';
 $("connect").disabled=busy||!!home?.running;const inputLocked=busy||!!home?.running||!!jog?.locked;const ready=ros.connected&&verified&&fresh()&&!!robot&&!inputLocked&&power.canMove(side);
+renderGripper(ready);
 const ctrl=modeControls(motionMode,{ready,inputLocked}),switching=canSwitchMode({busy,executing:!!execution,homing:!!home?.running});
 for(const [mode,pillId] of [['numeric','motion-mode-joint'],['jog','motion-mode-jog']]){const pill=$(pillId),active=motionMode===mode;pill.disabled=!switching;pill.classList.toggle('selected',active);pill.setAttribute('aria-pressed',String(active));$(pillId+'-label').textContent=modeLabel(mode);$('motion-'+mode).hidden=!active;$('motion-'+mode).toggleAttribute('inert',!active);}
 $("plan-joint").disabled=!ctrl.numeric.planJoint;$("plan-xyz").disabled=!ctrl.numeric.planXyz;$("execute").disabled=!ready||!plan;$("cancel").disabled=!execution;$("sync").disabled=!ctrl.numeric.sync||!fresh();$("arm-left").disabled=busy||!!home?.running;$("arm-right").disabled=busy||!!home?.running;for(const row of rows.values())row.input.disabled=!ctrl.numeric.inputs;for(const id of ["x","y","z"])$(id).disabled=!ctrl.numeric.inputs;jog?.render();home?.render();updateRosStatus();}
@@ -106,7 +116,12 @@ $('power-description').textContent=mode==='real'?'当前显示 ROS 生命周期�
 $('power-description').dataset.base=$('power-description').textContent;
 document.querySelector('.execution-note').textContent=mode==='real'?'取消针对本网页提交的轨迹。断连后轨迹可能继续执行，请到 ROS 核实结果。':'取消将停止 MoveIt 当前轨迹，包括其他界面发起的轨迹。断连后请到 ROS 核实结果。';
 if(mode==='real'){await power.refresh();if(power.state?.mode!=='real')throw Error('请在 Ubuntu 启动 bash ~/openarm-web-ros/start-real.sh，实机目标规划服务尚未接通');}
-home?.configure(srdf,limits);verified=true;status(mode==='real'?'已验证官方实机，请选择已接入的机械臂规划、预览与执行':'已验证 OpenArm 1.0 与双臂虚拟硬件，可规划运动');updateButtons();}
+home?.configure(srdf,limits);
+gripperGoals={};
+const semantics=new DOMParser().parseFromString(srdf,'application/xml');
+const states=[...semantics.querySelectorAll('group_state')].map(s=>({name:s.getAttribute('name'),group:s.getAttribute('group'),joints:[...s.querySelectorAll('joint')].map(j=>({name:j.getAttribute('name'),value:j.getAttribute('value')}))}));
+for(const arm of ['left','right']){try{gripperGoals[arm]=gripperTargets(states,limits,arm);}catch{}}
+verified=true;status(mode==='real'?'已验证官方实机，请选择已接入的机械臂规划、预览与执行':'已验证 OpenArm 1.0 与双臂虚拟硬件，可规划运动');updateButtons();}
 const ros=new RosConnection(async state=>{if(state==="connected"){$("connection").textContent="已连接";$("connect").textContent="断开";ros.subscribe("/joint_states","sensor_msgs/msg/JointState",100);ros.send({op:"advertise",topic:"/trajectory_execution_event",type:"std_msgs/msg/String"});try{if(!robot)throw Error("模型尚未加载，请稍后重新连接");await power.connect();if(!ros.connected)return;await verify();jog.connect();}catch(e){status(e.message)}}else{home?.disconnect();jog?.disconnect();power.disconnect();verified=false;plan=null;lastState=0;feedback.clear();updateTcp(false);$("connection").textContent=state==="error"?"连接错误":"已断开";$("connect").textContent="连接 ROS";if(execution){status("连接中断，运动执行结果未知，请在 ROS 检查");cancellation.finish();execution=null;busy=false;}else status("ROS 连接已断开，可继续预览模型");}updateButtons();},handleMessage);
 const power=new PowerPanel(ros,()=>side,changed=>{if(power?.pending&&jog?.locked)jog.stop("上下电请求");if(changed&&plan&&!execution)invalidate();updateButtons();},log,()=>feedback.motion(side),()=>verified);
 jog=new CartesianTargetPanel({
@@ -134,20 +149,34 @@ cartesianPreview=new CartesianPreview({
  apply:values=>{showGhostArm(side,draftGhost);draftGhost.setJointValues({...actual,...values});$('ghost').checked=true;updateGhostVisibility();},
  report:text=>{jog.previewStatus=text;jog.render();}
 });
-home=new HomePanel(ros,{power,isVerified:()=>verified,isFresh:fresh,isBusy:()=>busy||!!jog?.locked,getActual:()=>actual,verify,log:status,onChange:updateButtons,onPreview:selected=>{plan=selected;previewTime=performance.now();drawTrail();},onFinished:()=>{sync();updateButtons();}});
+home=new HomePanel(ros,{power,isVerified:()=>verified,isFresh:fresh,isBusy:()=>busy||!!jog?.locked,getActual:()=>actual,getFeedback:()=>({positions:feedback.positions,received:feedback.received}),verify,log:status,onChange:updateButtons,onPreview:selected=>{plan=selected;previewTime=performance.now();drawTrail();},onFinished:()=>{
+ const done=home.sequence.phase==='done';
+ if(done)for(const arm of home.activeArms)for(const name of [...armNames(arm),gripperName(arm)])targets[name]=home.targets[name];
+ invalidate(done?'手臂与夹爪已核验到位；目标保持官方启动姿态。':'归位未完成，请查看操作记录中的偏差；未将实际下垂姿态保存为目标。');
+ showGhostArm(side);ghost?.setJointValues(targets);updateReadouts();updateTcp(true);updateButtons();
+}});
 const cancellation=new Cancellation(id=>{ros.send({op:"cancel_action_goal",id,action:"/openarm_web/execute_trajectory"});if(controlMode==='mock')ros.send({op:"publish",topic:"/trajectory_execution_event",msg:{data:"stop"}})});
-function handleMessage(d){power.handle(d);jog.handle(d);home.handle(d);if(d.op==="action_feedback"&&d.id===execution)cancellation.retry(d.id);if(d.op==="publish"&&d.topic==="/joint_states"){try{const first=!fresh();actual=feedback.update(d.msg.name,d.msg.position,Date.now(),d.msg);lastState=Date.now();robot?.setJointValues(actual);if(first&&fresh())sync();updateReadouts();updateTcp(false);$("data-status").textContent=`${Object.keys(actual).length} 个关节 · 最后更新 ${new Date().toLocaleTimeString()}`;if(plan&&!busy&&!home.running&&startChanged(plan.start,actual)){invalidate();$("plan-info").textContent="ROS 姿态已变化，原路径过期，请重新规划。";}updateButtons();}catch(e){lastState=0;feedback.clear();updateTcp(false);status(e.message);updateButtons();}}
+function handleMessage(d){power.handle(d);jog.handle(d);const jointsMessage=d.op==="publish"&&d.topic==="/joint_states";if(!jointsMessage)home.handle(d);if(d.op==="action_feedback"&&d.id===execution)cancellation.retry(d.id);if(jointsMessage){try{const first=!fresh();actual=feedback.update(d.msg.name,d.msg.position,Date.now(),d.msg);lastState=Date.now();home.handle(d);robot?.setJointValues(actual);if(first&&fresh())sync();updateReadouts();updateTcp(false);$("data-status").textContent=`${Object.keys(actual).length} 个关节 · 最后更新 ${new Date().toLocaleTimeString()}`;if(plan&&!busy&&!home.running&&startChanged(plan.start,actual)){invalidate();$("plan-info").textContent="ROS 姿态已变化，原路径过期，请重新规划。";}updateButtons();}catch(e){lastState=0;feedback.clear();updateTcp(false);status(e.message);updateButtons();}}
  if(d.op==="status"&&d.level==="error"){status(d.msg??"ROS 协议错误");if(execution&&d.id===execution){cancellation.finish();execution=null;busy=false;plan=null;updateButtons();}}
- if(d.op==="action_result"&&d.id===execution){const outcome=executionOutcome(d),success=outcome==="success";status(success?"路径执行完成，模型显示 ROS 实际姿态":outcome==="canceled"?"轨迹已中断，模型显示 ROS 停止后的姿态":"执行未成功："+JSON.stringify(d.values));cancellation.finish();execution=null;busy=false;plan=null;sync();$("plan-info").textContent=success?"已执行完成，可设置下一目标。":outcome==="canceled"?"已停止，请从当前姿态重新规划。":"执行结束，请查看日志。";updateButtons();}
+ if(d.op==="action_result"&&d.id===execution){
+  const outcome=executionOutcome(d),success=outcome==="success",completed=plan;
+  status(success?"控制器报告执行完成，模型显示 ROS 实际姿态":outcome==="canceled"?"轨迹已中断，模型显示 ROS 停止后的姿态":"执行未成功："+JSON.stringify(d.values));
+  cancellation.finish();execution=null;busy=false;plan=null;
+  if(success&&completed){Object.assign(targets,targetsAfterExecution(targets,completed.trajectory));invalidate();ghost?.setJointValues(targets);updateReadouts();updateTcp(true);}else sync();
+  $("plan-info").textContent=success?"控制器执行已结束；目标保留规划值，请对照实际角度检查到位情况。":outcome==="canceled"?"已停止，请从当前姿态重新规划。":"执行结束，请查看日志。";updateButtons();
+ }
 }
 async function makePlan(kind,cartesianGoal=null){
  if(busy||jog.locked||!verified||!fresh()||!power.canMove(side))return;
+ const gripAction=kind.startsWith('gripper-')?kind.slice(8):null;
+ if(gripAction&&!canGrip())return;
  const epoch=++planningEpoch,selectedArm=side,generation=power.state.generation,session=power.state.session;
  const ghostTarget=cartesianGoal?{...cartesianGoal.values}:null;
  busy=true;plan=null;trail.visible=false;if(!cartesianGoal){ghost?.setJointValues(actual);if(jog.session.phase==='planned'){jog.session.phase='draft';jog.session.reason='';}}updateButtons();status("MoveIt 正在规划…");
  try{
   const start={...actual};let constraints;
-  if(kind==='ghost'){
+  if(gripAction){constraints=gripperConstraints(selectedArm,gripperGoals[selectedArm][gripAction],limits);}
+  else if(kind==='ghost'){
    constraints=buildJointConstraints(ghostTarget,armNames(),limits);
    showGhostArm(side,draftGhost);draftGhost.setJointValues({...actual,...ghostTarget});
    targetMarker.position.set(...cartesianGoal.position);targetMarker.visible=true;
@@ -158,7 +187,7 @@ async function makePlan(kind,cartesianGoal=null){
    constraints=buildPoseConstraints('openarm_'+selectedArm+'_hand_tcp',xyz,cartesianGoal?.orientation??tcpPose(side).orientation);
    targetMarker.position.set(...xyz);targetMarker.visible=true;
   }
-  const request=planRequest(selectedArm+'_arm',start,constraints,planningSpeed());
+  const request=planRequest(selectedArm+(gripAction?'_gripper':'_arm'),start,constraints,planningSpeed());
   if(cartesianGoal)request.motion_plan_request.path_constraints=cartesianPathConstraints(selectedArm,start,limits);
   const response=await ros.call(controlMode==='real'?'/openarm_web/plan_kinematic_path':'/plan_kinematic_path',request,25000);
   if(controlMode==='real')await power.refresh();
@@ -167,6 +196,10 @@ async function makePlan(kind,cartesianGoal=null){
   if(result?.error_code?.val!==1)throw Error('MoveIt 规划失败，错误码 '+result?.error_code?.val+'。请调整目标或当前姿态。');
   const trajectory=result.trajectory;
   if(!trajectory?.joint_trajectory?.points?.length)throw Error('规划没有返回路径');
+  if(gripAction){
+   const jt=trajectory.joint_trajectory,name=gripperName(selectedArm),target=gripperGoals[selectedArm][gripAction];
+   if(jt.joint_names.length!==1||jt.joint_names[0]!==name||jt.points.some(p=>p.positions.length!==1||!Number.isFinite(p.positions[0])||p.positions[0]<limits[name].lower||p.positions[0]>limits[name].upper)||Math.abs(jt.points.at(-1).positions[0]-target)>.0001)throw Error('夹爪规划包含无效目标或其他关节，拒绝执行');
+  }
   if(!planPowerValid(generation,power.state)||session!==power.state.session||!power.canMove(side))throw Error('规划期间控制状态已变化，请重新规划');
   if(!ros.connected||!verified||!fresh()||startChanged(start,actual))throw Error('规划期间当前姿态或连接已变化，请重新规划');
   if(cartesianGoal)validateCartesianTrajectory(trajectory,selectedArm,start,limits,ghostTarget);
@@ -175,6 +208,7 @@ async function makePlan(kind,cartesianGoal=null){
   if(cartesianGoal&&draftGhost){draftGhost.setJointValues({...actual,...ghostTarget});$('ghost').checked=true;}
   const duration=trajectory.joint_trajectory.points.at(-1).time_from_start;
   $('plan-info').textContent=`${cartesianGoal?'虚影位置':'目标'}规划成功：${trajectory.joint_trajectory.points.length} 个路径点，约 ${(duration.sec+duration.nanosec/1e9).toFixed(1)} 秒。${cartesianGoal?'在下方点击执行；虚影保持目标姿态。':'在下方点击执行；青色虚影沿路径预览。'}${controlMode==='real'?' 30 秒内确认执行，超时需重新规划。':''}`;
+  if(gripAction)$('plan-info').textContent=`${selectedArm==='left'?'左':'右'}夹爪${gripAction==='open'?'张开':'闭合'}已规划；仅改变手指，检查预览后点击下方执行。位置控制不保证夹持力。`;
   status('规划成功，检查预览后可执行');return plan;
  }catch(error){if(epoch===planningEpoch){plan=null;trail.visible=false;if(ghostTarget)draftGhost?.setJointValues({...actual,...ghostTarget});status(error.message);$('plan-info').textContent=error.message;}if(cartesianGoal)throw error;}
  finally{busy=false;updateButtons();}
@@ -196,6 +230,7 @@ async function execute(){
 }
 $("connect").onclick=()=>{if(ros.connected){jog.disconnect();ros.close();power.disconnect();verified=false;plan=null;lastState=0;feedback.clear();updateTcp(false);$("connection").textContent="已断开";$("connect").textContent="连接 ROS";updateButtons();}else{try{$("connection").textContent="连接中…";ros.connect($("url").value.trim())}catch(e){status(e.message)}}};
 $("arm-left").onclick=()=>switchArm("left");$("arm-right").onclick=()=>switchArm("right");$("sync").onclick=sync;$("plan-joint").onclick=()=>makePlan("joint");$("plan-xyz").onclick=()=>makePlan("xyz");$("execute").onclick=()=>execute();$("motion-mode-joint").onclick=()=>switchMotionMode('numeric');$("motion-mode-jog").onclick=()=>switchMotionMode('jog');$("cancel").onclick=()=>{if(execution){cancellation.request();status("已请求停止当前 MoveIt 轨迹，等待 ROS 执行结果");}};
+$('gripper-open').onclick=()=>makePlan('gripper-open');$('gripper-close').onclick=()=>makePlan('gripper-closed');
 for(const id of ["x","y","z"])$(id).oninput=()=>{if(plan&&plan.source!=='jog')invalidate('下方坐标目标已变化，请重新规划。',true);};$("reset-view").onclick=resetView;$("axes").onchange=()=>axisHelpers.forEach(a=>a.visible=$("axes").checked);$("ghost").onchange=updateGhostVisibility;
 setInterval(()=>{power.render();updateTcp(false);if(execution&&ros.connected)cancellation.retry(execution);if(lastState&&!fresh()){$("data-status").textContent="关节数据已超过 2.5 秒未更新";invalidate('关节反馈已过期，请重新同步和规划。');}if(plan&&!busy&&controlMode==='real'&&Date.now()-plan.createdAt>=30000)invalidate('规划已超过 30 秒，请重新规划。');updateButtons();},500);
 function animate(now){

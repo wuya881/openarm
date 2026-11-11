@@ -18,3 +18,4 @@ export function modeControls(mode,{ready=false,inputLocked=false}={}){
 }
 
 export function modeLabel(mode){return LABELS[mode]??mode}
+

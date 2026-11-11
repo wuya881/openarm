@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Selected-arm Web planning/execution through an already running official demo."""
 import copy
+import hashlib
 from contextlib import nullcontext
 import json
 import math
+import os
 import threading
 import time
 import types
@@ -20,17 +22,21 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from moveit_msgs.action import ExecuteTrajectory
+from control_msgs.action import FollowJointTrajectory
 from moveit_msgs.msg import Constraints, JointConstraint
 from moveit_msgs.srv import GetMotionPlan, GetStateValidity
 from rosidl_runtime_py.convert import message_to_ordereddict
 
 from coordinator_core import JointWindow, OperationGate
 from real_core import (ARM_JOINTS, PlanStore, RealModel, arm_state_real, controller_names_real,
-                       validate_hardware, validate_trajectory, validate_context, planning_start)
+                       validate_hardware, validate_trajectory, validate_context, planning_start,
+                       validate_gripper_trajectory, validate_command_trajectory, gripper_controller_ready)
 from real_power import (PARKED_FILE_DEFAULT, SLOW_SCALING, STATIONARY_VELOCITY, ZERO_TOLERANCE,
                         ZERO_WAIT_S, ParkStore, motion_blocked, other_arm_warning, pose_at_zero,
                         settled_arm, zero_target)
 from servo_jog import ServoJog
+from vr_servo import DualVRServo
+from vr_validity import check_validity_batch
 
 HANDOVER_WAIT_S = 5.0     # D29: how long the escape hatch waits for the motion lock handover
 
@@ -50,6 +56,7 @@ def trajectory_arm(request):
     try: names = list(names)
     except TypeError: return None
     for arm in ('left', 'right'):
+        if names == ['openarm_%s_finger_joint1' % arm]: return arm
         prefix = 'openarm_%s_joint' % arm
         if names and all(isinstance(name, str) and name.startswith(prefix) for name in names):
             return arm
@@ -57,8 +64,9 @@ def trajectory_arm(request):
 
 
 class RealCoordinator(Node):
-    def __init__(self):
+    def __init__(self, vr_check):
         super().__init__('openarm_web_real_coordinator')
+        self.vr_check = vr_check
         self.group = ReentrantCallbackGroup(); self.guard = threading.RLock()
         self.gate = OperationGate(); self.joints = JointWindow(); self.plans = PlanStore()
         self.model = None; self.signature = None; self.downstream = None
@@ -83,6 +91,9 @@ class RealCoordinator(Node):
                                     ('plan', GetMotionPlan, '/plan_kinematic_path'),
                                     ('validity', GetStateValidity, '/check_state_validity')]}
         self.action_client = ActionClient(self, ExecuteTrajectory, '/execute_trajectory', callback_group=self.group)
+        self.gripper_action_clients = {arm: ActionClient(
+            self, FollowJointTrajectory, '/%s_gripper_controller/follow_joint_trajectory' % arm,
+            callback_group=self.group) for arm in ('left', 'right')}
         for arm in ('left', 'right'):
             for on in (True, False):
                 self.create_service(Trigger, '/openarm_web/' + arm + ('_enable' if on else '_disable'),
@@ -98,6 +109,11 @@ class RealCoordinator(Node):
                                    execute_callback=self.execute, goal_callback=self.accept_goal,
                                    cancel_callback=self.cancel_goal, callback_group=self.group)
         self.jog = ServoJog(self, real=True)
+        if os.environ.get('OPENARM_VR_BACKEND') == 'official-position':
+            from vr_official import OfficialVRServo
+            self.vr = OfficialVRServo(self, self.jog)
+        else:
+            self.vr = DualVRServo(self, self.jog)
         self.create_timer(.2, self.publish_status, callback_group=self.group)
         threading.Thread(target=self.poll, daemon=True).start()
         threading.Thread(target=self.probe_jog, daemon=True).start()
@@ -124,7 +140,21 @@ class RealCoordinator(Node):
     def call(self, key, request, timeout=8):
         client = self.service_clients[key]
         if not client.wait_for_service(timeout_sec=1): raise RuntimeError('ROS 服务不可用：' + key)
-        return self.await_future(client.call_async(request), timeout)
+        future = client.call_async(request)
+        if key == 'validity':
+            # Several samples share one short trajectory window. Wake on the ROS
+            # reply instead of paying a 10 ms polling interval for each sample.
+            ready = threading.Event()
+            future.add_done_callback(lambda _: ready.set())
+            if not future.done():
+                ready.wait(timeout)
+            if not future.done():
+                raise TimeoutError('碰撞查询响应超时')
+            result = future.result()
+            if result is None:
+                raise RuntimeError('碰撞查询返回空响应')
+            return result
+        return self.await_future(future, timeout)
 
     def phase(self, op, stage, error=''):
         with self.guard:
@@ -180,7 +210,7 @@ class RealCoordinator(Node):
         def claimed(entry):
             value = getattr(entry, 'claimed_interfaces', None)
             return () if value is None else tuple(value)
-        controllers = [dict(name=c.name, state=c.state, claimed_interfaces=claimed(c)) for c in entries]
+        controllers = [dict(name=c.name, state=c.state, type=getattr(c, 'type', ''), claimed_interfaces=claimed(c)) for c in entries]
         for arm in ('left', 'right'):
             matches = [c for c in controllers if c['name'] == arm + '_joint_trajectory_controller']
             if len(matches) != 1:
@@ -193,11 +223,12 @@ class RealCoordinator(Node):
                 raise ValueError('轨迹控制器接口不匹配：' + arm)
         req = GetParameters.Request(); req.names = ['robot_description']
         xml = self.call('description', req).values[0].string_value
-        signature = (xml, tuple(sorted((c.name, c.state, tuple(sorted(c.claimed_interfaces))) for c in entries)))
+        signature = (xml, tuple(sorted((c.name, c.state, getattr(c, 'type', ''), tuple(sorted(c.claimed_interfaces))) for c in entries)))
         pose = self.pose()
         with self.guard:
             if signature != self.signature:
                 self.model = RealModel(xml); self.signature = signature
+                self.snapshot['model_hash'] = hashlib.sha256(xml.encode('utf8')).hexdigest()
                 self.snapshot['generation'] += 1; self.plans.clear()
             arms = {}
             for arm in ('left', 'right'):
@@ -210,6 +241,8 @@ class RealCoordinator(Node):
                              'controllers': owned, 'parked': record, 'at_zero': pose_at_zero(arm, pose)}
             self.snapshot.update(ready=not bool(self.snapshot.get('latched_error')), error='',
                                  checked_at=time.monotonic(), arms=arms)
+            self.snapshot['gravity_active'] = any(c.name == 'openarm_gravity' and c.state == 'active' for c in entries)
+            self.snapshot.setdefault('features', {})['gripper'] = {a: gripper_controller_ready(a, arms[a]) for a in ARM_JOINTS}
             return pose, self.model
 
     def poll(self):
@@ -229,6 +262,8 @@ class RealCoordinator(Node):
         with self.guard:
             data = copy.deepcopy(self.snapshot)
             data['jog'] = self.jog.status()
+            vr = getattr(self, 'vr', None)
+            if isinstance(vr, DualVRServo): data['vr'] = vr.status()
             data['owner'] = self.gate.current(); data['busy'] = data['owner'] is not None
             # A motion fault does not invalidate a later successful, fresh ROS observation.
             # Expose it for display only; ready and the fault latch still gate every command.
@@ -248,7 +283,8 @@ class RealCoordinator(Node):
         try:
             self.plans.clear()
             group = getattr(request.motion_plan_request, 'group_name', None)
-            arm = {'left_arm': 'left', 'right_arm': 'right'}.get(group) if isinstance(group, str) else None
+            groups = {'%s_%s' % (a, kind): a for a in ARM_JOINTS for kind in ('arm', 'gripper')}
+            arm = groups.get(group) if isinstance(group, str) else None
             # D13: with a known group only the arm being planned counts. An unreadable or unknown
             # group keeps the both-arms rule -- fail closed, never "no arm is off, go ahead".
             reason = motion_blocked(self.snapshot.get('arms'), arm)
@@ -256,13 +292,20 @@ class RealCoordinator(Node):
             pose, model = self.read_state()
             if self.snapshot.get('latched_error'): raise ValueError('请先核实锁存故障')
             req = copy.deepcopy(request); motion = req.motion_plan_request
-            if motion.group_name not in ('left_arm', 'right_arm'): raise ValueError('请选择左臂或右臂单臂规划组')
-            arm = {'left_arm': 'left', 'right_arm': 'right'}[motion.group_name]
+            if motion.group_name not in groups: raise ValueError('请选择单臂或单夹爪规划组')
+            arm = groups[motion.group_name]; gripper = motion.group_name.endswith('_gripper')
+            if gripper and not gripper_controller_ready(arm, self.snapshot['arms'].get(arm)):
+                raise ValueError('夹爪控制器未激活或position接口不匹配')
             for name in ('max_velocity_scaling_factor', 'max_acceleration_scaling_factor'):
                 value = getattr(motion, name)
                 if not math.isfinite(value) or not 0 < value <= .1:
                     raise ValueError('当前实机规划速度和加速度范围为 0～10%')
             start = planning_start(pose, model.limits, arm)
+            if gripper:
+                name = 'openarm_%s_finger_joint1' % arm
+                value = start.get(name); limit = model.limits.get(name)
+                if value is None or limit is None or not math.isfinite(value) or not limit[0] <= value <= limit[1]:
+                    raise ValueError('夹爪实际反馈缺失或越界，请核实ROS')
             motion.start_state.joint_state.name = list(start)
             motion.start_state.joint_state.position = list(start.values())
             motion.start_state.joint_state.velocity = []; motion.start_state.joint_state.effort = []
@@ -270,7 +313,8 @@ class RealCoordinator(Node):
             response = self.call('plan', req, 20)
             if response.motion_plan_response.error_code.val == 1:
                 data = message_to_ordereddict(response.motion_plan_response.trajectory)
-                validate_trajectory(data, model.limits, self.pose(), arm=arm)
+                validator = validate_gripper_trajectory if gripper else validate_trajectory
+                validator(data, model.limits, self.pose(), arm=arm)
                 self.plans.save(data, time.monotonic())
         except Exception as exc:
             self.get_logger().error(str(exc)); response.motion_plan_response.error_code.val = -1
@@ -289,6 +333,9 @@ class RealCoordinator(Node):
             # both-arms rule instead of letting an unreadable request slip past the power gate.
             arm = trajectory_arm(request)
             if not self.motion_ready(arm): return GoalResponse.REJECT
+            names = getattr(getattr(getattr(request, 'trajectory', None), 'joint_trajectory', None), 'joint_names', [])
+            if arm and list(names) == ['openarm_%s_finger_joint1' % arm] and not gripper_controller_ready(arm, self.snapshot['arms'].get(arm)):
+                return GoalResponse.REJECT
             if not self.gate.acquire('motion'): return GoalResponse.REJECT
             self.stop_requested = False
             self.active_goal = str(uuid.uuid4())
@@ -299,6 +346,8 @@ class RealCoordinator(Node):
             self.stop_requested = True
             if self.downstream is not None: self.downstream.cancel_goal_async()
             if getattr(self, 'jog', None) is not None: self.jog.stop('停止运动请求')
+            vr = getattr(self, 'vr', None)
+            if isinstance(vr, DualVRServo): vr.stop('停止运动请求')
 
     def request_power(self, arm, on, res):
         op = {'id': str(uuid.uuid4()), 'arm': arm, 'target': 'on' if on else 'off'}
@@ -676,6 +725,30 @@ class RealCoordinator(Node):
                 raise ValueError('当前规划场景中路径有碰撞，请重新规划')
         return True
 
+    def confirm_gripper_arrival(self, arm, target, generation, goal, deadline):
+        end = min(time.monotonic() + 2., deadline)
+        name = 'openarm_%s_finger_joint1' % arm
+        diagnostic = '等待新鲜夹爪反馈：' + name
+        while time.monotonic() < end:
+            if goal.is_cancel_requested or self.stop_requested:
+                self.request_stop(); return False
+            with self.guard:
+                if (not self.snapshot['ready'] or self.snapshot.get('latched_error') or
+                        time.monotonic() - self.snapshot.get('checked_at', 0) >= 2.5 or
+                        generation != self.snapshot['generation']):
+                    raise ValueError('夹爪到位核验期间控制状态已变化，请核实ROS')
+            try:
+                value = self.pose().get(name)
+                if value is None or not math.isfinite(value): raise ValueError('缺少有效夹爪位置：' + name)
+                error = abs(value - target)
+                diagnostic = ('%s 目标=%.3f mm，实际=%.3f mm，偏差=%.3f mm' %
+                              (name, target * 1000, value * 1000, error * 1000))
+                if error <= .001: return True
+            except ValueError as exc:
+                diagnostic = '反馈不可用：' + str(exc)
+            time.sleep(.05)
+        raise ValueError('夹爪未到位：' + diagnostic + '；控制器返回成功但未确认实际到位，未自动重试')
+
     def execute(self, goal):
         result = ExecuteTrajectory.Result(); result.error_code.val = -1
         sent = False; terminal = False
@@ -683,14 +756,23 @@ class RealCoordinator(Node):
             pose, model = self.read_state()
             generation = self.snapshot['generation']
             data = message_to_ordereddict(goal.request.trajectory)
-            duration = validate_trajectory(data, model.limits, pose)
+            duration = validate_command_trajectory(data, model.limits, pose)
+            arm = trajectory_arm(goal.request)
+            gripper = data['joint_trajectory']['joint_names'] == ['openarm_%s_finger_joint1' % arm]
+            if gripper and not gripper_controller_ready(arm, self.snapshot['arms'].get(arm)):
+                raise ValueError('夹爪控制器状态已变化')
+            direct_gripper = gripper and any(
+                c.get('name') == arm + '_gripper_controller' and c.get('type') == 'joint_trajectory_controller/JointTrajectoryController'
+                for c in self.snapshot['arms'][arm]['controllers'])
+            client = self.gripper_action_clients[arm] if direct_gripper else self.action_client
             self.plans.consume(data, time.monotonic())
             if not self.check_path(goal.request.trajectory, pose, goal):
                 goal.canceled(); result.error_code.val = -7; return result
             checked_pose = pose
-            if not self.action_client.wait_for_server(timeout_sec=2): raise RuntimeError('MoveIt 执行接口不可用')
+            if not client.wait_for_server(timeout_sec=2): raise RuntimeError('夹爪轨迹执行接口不可用' if direct_gripper else 'MoveIt 执行接口不可用')
             pose, model = self.read_state()
-            downstream_request = ExecuteTrajectory.Goal(); downstream_request.trajectory = goal.request.trajectory
+            downstream_request = FollowJointTrajectory.Goal() if direct_gripper else ExecuteTrajectory.Goal()
+            downstream_request.trajectory = goal.request.trajectory.joint_trajectory if direct_gripper else goal.request.trajectory
             with self.guard:
                 if goal.is_cancel_requested or self.stop_requested:
                     goal.canceled(); result.error_code.val = -7; return result
@@ -699,15 +781,15 @@ class RealCoordinator(Node):
                 if generation != self.snapshot['generation']: raise ValueError('模型或控制器已变化，请重新规划')
                 pose = self.pose()
                 validate_context(checked_pose, pose, goal.request.trajectory.joint_trajectory.joint_names)
-                validate_trajectory(data, model.limits, pose)
+                validate_command_trajectory(data, model.limits, pose)
                 sent = True
                 identity = self.active_goal
-                pending = self.action_client.send_goal_async(downstream_request)
+                pending = client.send_goal_async(downstream_request)
             pending.add_done_callback(lambda future: self.attach_goal(future, identity))
             handle = self.await_future(pending)
             self.attach_goal(pending, identity)
             if not handle.accepted:
-                terminal = True; raise ValueError('MoveIt 拒绝轨迹')
+                terminal = True; raise ValueError('夹爪控制器拒绝轨迹' if direct_gripper else 'MoveIt 拒绝轨迹')
             future = handle.get_result_async(); deadline = time.monotonic() + duration + 15
             while not future.done():
                 if goal.is_cancel_requested or self.stop_requested: self.request_stop()
@@ -720,12 +802,37 @@ class RealCoordinator(Node):
                     self.request_stop(); self.latch('执行期间关节反馈过期，请核实 ROS')
                 if time.monotonic() > deadline: raise TimeoutError('执行结果未知，请在 ROS 核实后重启网页服务')
                 time.sleep(.05)
-            response = future.result(); terminal = True; result = response.result
-            if response.status == 4 and result.error_code.val == 1 and not self.stop_requested:
-                goal.succeed()
-            elif response.status == 5:
-                goal.canceled(); result.error_code.val = -7
-            else: goal.abort()
+            response = future.result(); terminal = True
+            if direct_gripper:
+                # FollowJointTrajectory success is 0; MoveIt success is 1.
+                # Do not expose the controller's incompatible result message.
+                result.error_code.val = 1 if response.status == 4 and response.result.error_code == 0 and not self.stop_requested else -4
+                if response.status != 4 or result.error_code.val != 1:
+                    self.get_logger().error('GRIPPER_EXECUTION arm=%s status=%s code=%s detail=%s' % (
+                        arm, response.status, response.result.error_code, response.result.error_string))
+            else: result = response.result
+            if gripper and response.status == 4 and result.error_code.val == 1:
+                # A lifecycle-active controller can finish its reference while
+                # the motor remains still. Check feedback before reporting success.
+                result.error_code.val = -4
+                arrived = self.confirm_gripper_arrival(arm, data['joint_trajectory']['points'][-1]['positions'][0], generation, goal, deadline)
+                result.error_code.val = 1 if arrived else -7
+            with self.guard:
+                # Polling and cancellation may change state during the final
+                # feedback read. Commit the outcome under the same state lock.
+                if gripper and response.status == 4 and result.error_code.val == 1:
+                    if goal.is_cancel_requested or self.stop_requested:
+                        result.error_code.val = -7
+                    elif (not self.snapshot['ready'] or self.snapshot.get('latched_error') or
+                          time.monotonic() - self.snapshot.get('checked_at', 0) >= 2.5 or
+                          generation != self.snapshot['generation']):
+                        result.error_code.val = -4
+                        self.get_logger().error('夹爪到位确认后控制状态已变化，拒绝报告成功')
+                if response.status == 4 and result.error_code.val == 1 and not self.stop_requested:
+                    goal.succeed()
+                elif response.status == 5 or result.error_code.val == -7:
+                    goal.canceled(); result.error_code.val = -7
+                else: goal.abort()
         except Exception as exc:
             self.get_logger().error(str(exc))
             if sent and not terminal:
@@ -740,13 +847,34 @@ class RealCoordinator(Node):
 
 
 def main():
-    rclpy.init(); node = RealCoordinator(); executor = MultiThreadedExecutor(num_threads=4)
-    executor.add_node(node)
-    try: executor.spin()
-    except KeyboardInterrupt: pass
+    from rclpy.executors import SingleThreadedExecutor
+    rclpy.init()
+    collision_node = Node('openarm_web_vr_collision')
+    collision_executor = SingleThreadedExecutor()
+    collision_executor.add_node(collision_node)
+    try:
+        client = collision_node.create_client(GetStateValidity, '/check_state_validity')
+        def vr_check(requests):
+            # Only the VR worker spins this executor. Its replies do not queue
+            # behind joint-state, hand tracking or controller callbacks.
+            check_validity_batch(client, requests, collision_executor)
+        node = RealCoordinator(vr_check)
+        executor = MultiThreadedExecutor(num_threads=4)
+        executor.add_node(node)
+        print('VR_COLLISION_EXECUTOR=dedicated', flush=True)
+        try:
+            executor.spin()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            node.running = False
+            node.request_stop()
+            executor.shutdown()
+            with node.vr.worker_lock:
+                node.destroy_node()
     finally:
-        node.running = False; node.request_stop()
-        executor.shutdown(); node.destroy_node()
+        collision_executor.shutdown()
+        collision_node.destroy_node()
         if rclpy.ok(): rclpy.shutdown()
 
 

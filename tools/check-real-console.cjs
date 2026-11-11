@@ -1,7 +1,7 @@
 // ROS transport double only. This test cannot connect to physical hardware.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {chromium}=require(process.env.OPENARM_PLAYWRIGHT_MODULE || 'playwright');
+const {chromium}=require('C:/Users/Administrator/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
 async function canvasPixels(page){
  return page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
@@ -39,7 +39,7 @@ async function assertGhostArm(page,arm,preview='ghost'){
   await page.addInitScript(({xml,mode})=>{
    const names=['left','right'].flatMap(arm=>Array.from({length:7},(_,i)=>`openarm_${arm}_joint${i+1}`).concat(`openarm_${arm}_finger_joint1`));
    const state={ready:true,mode,session:'target-browser-test',generation:1,busy:false,owner:null,
-    arms:{left:{state:'on'},right:{state:'on'}},features:{trajectory:{left:true,right:true},power:false,home:true,cartesian_jog:'servo-twist-v1'},
+    arms:{left:{state:'on'},right:{state:'on'}},features:{trajectory:{left:true,right:true},gripper:{left:true,right:true},power:false,home:true,cartesian_jog:'servo-twist-v1'},
     jog:{available:{left:false,right:false},phase:'stopped',diagnostic:'等待配套 Servo 节点',max_speed:.02,servo_status:0,
      collision_policy:'cap-50-v1',collision_slowdown_limit:.5,collision:{left:{fresh:true,effective_scale:1},right:{fresh:true,effective_scale:1}}}};
    window.realState=state;
@@ -64,13 +64,14 @@ async function assertGhostArm(page,arm,preview='ghost'){
        else this.reply(data,{values:[{string_value:xml}]});
       }
       else if(service==='/controller_manager/list_hardware_components')this.reply(data,{component:['left','right'].map(arm=>({name:`openarm_${arm}_hardware_interface`,class_type:mode==='real'?'openarm_hardware/OpenArmHW':'mock_components/GenericSystem',state:state.arms[arm].state==='off'?{id:2,label:'inactive'}:{id:3,label:'active'}}))});
-      else if(service==='/move_group/get_parameters')this.reply(data,{values:[{string_value:`<robot>${['left','right'].map(a=>`<group name="${a}_arm"/><group_state name="home" group="${a}_arm">${Array.from({length:7},(_,i)=>`<joint name="openarm_${a}_joint${i+1}" value="0"/>`).join('')}</group_state>`).join('')}</robot>`}]});
+      else if(service==='/move_group/get_parameters')this.reply(data,{values:[{string_value:`<robot>${['left','right'].map(a=>`<group name="${a}_arm"/><group_state name="home" group="${a}_arm">${Array.from({length:7},(_,i)=>`<joint name="openarm_${a}_joint${i+1}" value="0"/>`).join('')}</group_state><group name="${a}_gripper"/><group_state name="open" group="${a}_gripper"><joint name="openarm_${a}_finger_joint1" value="0.044"/></group_state><group_state name="closed" group="${a}_gripper"><joint name="openarm_${a}_finger_joint1" value="0"/></group_state>`).join('')}</robot>`}]});
       else if(service==='/openarm_web/get_status')this.reply(data,{success:true,message:JSON.stringify(state)});
       else if(['/openarm_web/plan_kinematic_path','/plan_kinematic_path'].includes(service)){
        window.planningRequest=data;
        if(window.failNextPlan){window.failNextPlan=false;this.reply(data,{motion_plan_response:{error_code:{val:-31}}});return;}
-       const arm=data.args.motion_plan_request.group_name==='right_arm'?'right':'left';
-       const joints=names.filter(n=>n.startsWith(`openarm_${arm}_joint`));
+       const group=data.args.motion_plan_request.group_name;
+       const arm=group.startsWith('right_')?'right':'left';
+       const joints=group.endsWith('_gripper')?[`openarm_${arm}_finger_joint1`]:names.filter(n=>n.startsWith(`openarm_${arm}_joint`));
        const constraints=data.args.motion_plan_request.goal_constraints[0].joint_constraints;
        const target=joints.map((n,i)=>constraints?.find(j=>j.joint_name===n)?.position??(jointPositions[n]+(i===0?.02:0)));
        const result={motion_plan_response:{error_code:{val:1},trajectory:{joint_trajectory:{joint_names:joints,points:[{positions:joints.map(n=>jointPositions[n]),time_from_start:{sec:0,nanosec:0}},{positions:target,time_from_start:{sec:2,nanosec:0}}]}}}};
@@ -93,7 +94,7 @@ async function assertGhostArm(page,arm,preview='ghost'){
     }
     finish(success=false){
      const action=currentAction;
-     if(success){const jt=action.args.trajectory.joint_trajectory;jt.joint_names.forEach((name,i)=>jointPositions[name]=jt.points.at(-1).positions[i]);this.joints();}
+     if(success){const jt=action.args.trajectory.joint_trajectory;jt.joint_names.forEach((name,i)=>jointPositions[name]=jt.points.at(-1).positions[i]);if(window.sagWrist)jointPositions.openarm_left_joint6=.12;this.joints();}
      window.currentAction=null;window.cancelSeen=false;state.busy=false;state.owner=null;this.publish();
      this.emit({op:'action_result',id:action.id,result:true,status:success?4:5,values:{error_code:{val:success?1:-7}}});
     }
@@ -242,7 +243,50 @@ async function assertGhostArm(page,arm,preview='ghost'){
    assert.equal(await page.evaluate(()=>sent.some(d=>d.op==='publish'&&d.topic==='/trajectory_execution_event')),mode==='mock');
    await page.evaluate(()=>protocol.finish());await page.waitForFunction(()=>!openarmDebug.busy);
   }
-  await page.evaluate(()=>{jointPositions.openarm_left_joint1=.2;jointPositions.openarm_right_joint1=-.2;protocol.joints();});
+  // Gripper plans reuse the approved adapter and execution button, never move
+  // automatically, and contain only the selected finger (not wrist joints).
+  for(const arm of ['left','right']){
+   await page.locator('#arm-'+arm).click();
+   for(const [button,expected] of [['gripper-open',.044],['gripper-close',0]]){
+    const count=await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length);
+    await page.locator('#'+button).click();await page.waitForFunction(()=>!!openarmDebug.plan);
+    assert.equal(await page.evaluate(()=>planningRequest.args.motion_plan_request.group_name),arm+'_gripper');
+    assert.deepEqual(await page.evaluate(()=>openarmDebug.plan.trajectory.joint_trajectory.joint_names),[`openarm_${arm}_finger_joint1`]);
+    assert.deepEqual(await page.evaluate(()=>openarmDebug.plan.trajectory.joint_trajectory.points.at(-1).positions),[expected]);
+    assert.equal(await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length),count);
+    await page.locator('#execute').click();await page.waitForFunction(()=>!!window.currentAction);
+    assert.equal(await page.locator('#gripper-open').isDisabled(),true);
+    await page.evaluate(()=>protocol.finish(true));await page.waitForFunction(()=>!openarmDebug.busy);
+   }
+  }
+  await page.evaluate(()=>{realState.features.gripper.right=false;protocol.publish();});
+  assert.equal(await page.locator('#gripper-open').isDisabled(),true);
+  await page.evaluate(()=>{realState.features.gripper.right=true;protocol.publish();});
+  await page.locator('#motion-mode-jog').click();
+  await page.locator('#gripper-open').click();await page.waitForFunction(()=>!!openarmDebug.plan);
+  await page.locator('#motion-mode-joint').click();
+  assert.equal(await page.evaluate(()=>openarmDebug.plan),null,'Mode changes invalidate gripper plans too');
+
+  // Action success with sagging J6 must fail the bilateral restore without
+  // moving the right arm or accepting the sag as a new home target.
+  await page.locator('#arm-left').click();await page.locator('#sync').click();
+  await page.locator('#openarm_left_joint1').evaluate(el=>{el.value='.2';el.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.locator('#plan-joint').click();await page.waitForFunction(()=>!!openarmDebug.plan);
+  await page.evaluate(()=>{window.sagWrist=true;});
+  await page.locator('#execute').click();await page.waitForFunction(()=>!!window.currentAction);
+  await page.evaluate(()=>protocol.finish(true));await page.waitForFunction(()=>!openarmDebug.busy);
+  assert.equal(await page.locator('#openarm_left_joint6').evaluate(el=>el.parentElement.querySelector('.readout > span').textContent),'0.0°','Execution must preserve commanded J6 rather than saving sag as the target');
+  assert.equal(await page.evaluate(()=>openarmDebug.actual.openarm_left_joint6),.12);
+  await page.locator('#arm-right').click();
+  await page.evaluate(()=>{jointPositions.openarm_left_joint1=.2;jointPositions.openarm_right_joint1=-.2;window.sagWrist=true;protocol.joints();});
+  const beforeSag=await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length);
+  await page.locator('#return-home').click();await page.locator('#home-confirm-start').click();
+  await page.waitForFunction(()=>!!window.currentAction);
+  await page.evaluate(()=>protocol.finish(true));
+  await page.waitForFunction(()=>document.querySelector('#home-phase').textContent==='归位未完成');
+  assert.equal(await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length),beforeSag+1);
+  assert.match(await page.locator('#log').textContent(),/openarm_left_joint6.*6\.88/);
+  await page.evaluate(()=>{window.sagWrist=false;jointPositions.openarm_left_finger_joint1=.044;jointPositions.openarm_right_finger_joint1=.044;protocol.joints();});
   await page.locator('#return-home').click();await page.locator('#home-confirm-start').click();
   for(const arm of ['left','right']){
    await page.waitForFunction(arm=>window.currentAction?.id.startsWith('home-')&&currentAction.args.trajectory.joint_trajectory.joint_names[0].startsWith(`openarm_${arm}_`),arm);
@@ -250,6 +294,11 @@ async function assertGhostArm(page,arm,preview='ghost'){
    assert.equal(await page.evaluate(()=>planningRequest.args.motion_plan_request.group_name),arm+'_arm');
    assert.equal(await page.locator('#arm-right').isDisabled(),true);
    await assertGhostArm(page,arm);
+   await page.evaluate(()=>protocol.finish(true));
+   await page.waitForFunction(arm=>window.currentAction?.args.trajectory.joint_trajectory.joint_names[0]===`openarm_${arm}_finger_joint1`,arm);
+   assert.equal(await page.evaluate(()=>planningRequest.args.motion_plan_request.group_name),arm+'_gripper');
+   assert.deepEqual(await page.evaluate(()=>currentAction.args.trajectory.joint_trajectory.joint_names),[`openarm_${arm}_finger_joint1`]);
+   assert.deepEqual(await page.evaluate(()=>currentAction.args.trajectory.joint_trajectory.points.at(-1).positions),[0]);
    await page.evaluate(()=>protocol.finish(true));
   }
   await page.waitForFunction(()=>document.querySelector('#home-phase').textContent==='双臂已回到启动姿态');
@@ -269,7 +318,7 @@ async function assertGhostArm(page,arm,preview='ghost'){
   if(mode==='real'){
    for(const arm of ['left','right']){
     const other=arm==='left'?'right':'left';
-    await page.evaluate(({arm,other})=>{realState.arms[arm].state='on';realState.arms[other].state='off';jointPositions[`openarm_${arm}_joint1`]=.2;jointPositions[`openarm_${other}_joint1`]=-.2;protocol.joints();protocol.publish();},{arm,other});
+    await page.evaluate(({arm,other})=>{realState.arms[arm].state='on';realState.arms[other].state='off';jointPositions[`openarm_${arm}_joint1`]=.2;jointPositions[`openarm_${arm}_finger_joint1`]=.044;jointPositions[`openarm_${other}_joint1`]=-.2;protocol.joints();protocol.publish();},{arm,other});
     await page.locator('#arm-'+other).click();
     await page.locator('#connect').click();await page.locator('#connect').click();
     await page.waitForFunction(()=>openarmDebug.verified);
@@ -286,8 +335,10 @@ async function assertGhostArm(page,arm,preview='ghost'){
     await page.waitForFunction(()=>!!window.currentAction);
     assert.ok((await page.evaluate(()=>currentAction.args.trajectory.joint_trajectory.joint_names)).every(name=>name.startsWith(`openarm_${arm}_joint`)));
     await page.evaluate(()=>protocol.finish(true));
+    await page.waitForFunction(arm=>window.currentAction?.args.trajectory.joint_trajectory.joint_names[0]===`openarm_${arm}_finger_joint1`,arm);
+    await page.evaluate(()=>protocol.finish(true));
     await page.waitForFunction(arm=>document.querySelector('#home-phase').textContent===`${arm==='left'?'左臂':'右臂'}已回到启动姿态`,arm);
-    assert.equal(await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length),count+1);
+    assert.equal(await page.evaluate(()=>sent.filter(d=>d.op==='send_action_goal').length),count+2);
     assert.deepEqual(await page.evaluate(other=>Object.fromEntries(Object.entries(jointPositions).filter(([n])=>n.startsWith(`openarm_${other}_`))),other),untouched);
     await page.locator('#arm-'+arm).click();assert.equal(await page.locator('#plan-joint').isDisabled(),false);
    }

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenArm · 双臂操作台</title>
+<link rel="stylesheet" href="./workspace.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/examples/jsm/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<header class="top"><div class="brand">OpenArm<span>操作工作台 / 01</span></div><div class="live"><i class="dot"></i><span id="connection">正在读取实机</span></div></header>
+<main class="layout">
+<div class="heading"><div><p class="eyebrow">OPENARM 1.0 · QUEST</p><h1>双臂遥操作</h1></div><button class="stop" id="stop">退出工作台 VR</button></div>
+<div class="columns">
+<section class="card model-card"><div class="model-head"><span id="model-title">OpenArm 1.0 · 实机模型</span><span class="badge" id="mode">等待实机反馈</span></div><div id="view"></div><div class="model-foot"><div class="legend"><span><i></i>实机关节反馈</span></div><span id="mesh-state">载入 1.0 模型…</span></div></section>
+<aside class="side">
+<section class="card panel"><h2>控制会话</h2><div class="buttons"><button class="primary" id="enter" disabled>进入 VR 仿真</button><button id="real" disabled>进入实机跟随</button></div><p class="note" id="real-state">正在检查官方 Dora 实机入口…</p><p class="note">实机跟随直接进入官方 Dora 控制会话。退出头显后回到工作台。</p><p class="note">仿真只更新头显内的虚拟机械臂。松开双手约半秒后，握持对应手柄移动；松手保持。B 停止，松手后 X 恢复。</p><p class="note">虚拟夹爪初始闭合。第一次扣一下对应前扳机再松开，夹爪就会张开。之后扣下闭合，松开张开。</p><pre id="status" aria-live="polite">正在连接仿真服务…</pre></section>
+<section class="card panel"><h2>运行状态</h2><div class="row"><span>实机关节反馈</span><span class="value" id="joint-feedback">正在检查</span></div><div class="row"><span>工作台左手柄</span><span class="value" id="left-state">—</span></div><div class="row"><span>工作台右手柄</span><span class="value" id="right-state">—</span></div><div class="row"><span>仿真平移上限</span><span class="value">150 mm/s</span></div><div class="row"><span>仿真旋转上限</span><span class="value">1.2 rad/s</span></div><div class="row"><span>仿真握持范围</span><span class="value">300 mm / 135°</span></div></section>
+</aside></div>
+<section class="camera-section">
+  <div class="section-line"><h2 class="section-title">观察视角</h2></div>
+  <div class="cameras">
+    <div class="card" data-camera="head">
+      <div class="camera-empty" aria-hidden="true">◎</div>
+      <img class="camera-image" alt="头部相机实时画面" hidden>
+      <div class="camera-name">头部视角<span>未连接</span></div>
+    </div>
+    <div class="card" data-camera="left-wrist">
+      <div class="camera-empty" aria-hidden="true">◎</div>
+      <img class="camera-image" alt="左腕相机实时画面" hidden>
+      <div class="camera-name">左腕视角<span>未连接</span></div>
+    </div>
+    <div class="card" data-camera="right-wrist">
+      <div class="camera-empty" aria-hidden="true">◎</div>
+      <img class="camera-image" alt="右腕相机实时画面" hidden>
+      <div class="camera-name">右腕视角<span>未连接</span></div>
+    </div>
+  </div>
+</section>
+<section class="card bottom"><div><div class="task-label">采集任务 / FRUIT SORTING</div><div class="task-name">水果识别与分类放置</div></div><div class="progress">遥操作接通 → 相机与示教 → 模型训练 → 自动分拣</div></section>
+</main>
+<script type="module" src="./workspace.mjs"></script>
+<script>
+document.querySelectorAll('[data-camera]').forEach(card => {
+  const image = card.querySelector('.camera-image');
+  const empty = card.querySelector('.camera-empty');
+  const state = card.querySelector('.camera-name span');
+
+  function refresh() {
+    if (document.hidden) {
+      setTimeout(refresh, 400);
+      return;
+    }
+    image.src = '/camera/' + card.dataset.camera + '.jpg?t=' + Date.now();
+  }
+
+  function update(online) {
+    image.hidden = !online;
+    empty.hidden = online;
+    state.textContent = online ? '画面在线' : '未连接';
+    setTimeout(refresh, online ? 400 : 2000);
+  }
+
+  image.onload = () => update(true);
+  image.onerror = () => update(false);
+  refresh();
+});
+</script>
+</body></html>

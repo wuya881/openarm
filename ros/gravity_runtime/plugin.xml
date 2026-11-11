@@ -1,0 +1,5 @@
+<library path="openarm_web_gravity">
+  <class name="openarm_web_gravity/GravityController" type="openarm_web_gravity::GravityController" base_class_type="controller_interface::ControllerInterface">
+    <description>Effort-only bounded gravity feedforward alongside position controllers.</description>
+  </class>
+</library>

@@ -9,6 +9,22 @@ import threading
 from concurrent.futures import Future
 from unittest.mock import Mock, patch
 import test_coordinator_workflow  # Supplies the existing ROS message stubs.
+sys.modules['std_msgs.msg'].Float64MultiArray = type('Float64MultiArray', (), {})
+
+sys.modules.setdefault('control_msgs', types.ModuleType('control_msgs'))
+sys.modules.setdefault('control_msgs.action', types.ModuleType('control_msgs.action'))
+sys.modules['control_msgs.action'].FollowJointTrajectory = type('FollowJointTrajectory', (), {})
+sys.modules.setdefault('control_msgs.msg',types.ModuleType('control_msgs.msg'))
+sys.modules['control_msgs.msg'].JointTrajectoryControllerState=type('JointTrajectoryControllerState',(),{})
+sys.modules.setdefault('trajectory_msgs.msg',types.ModuleType('trajectory_msgs.msg'))
+sys.modules['trajectory_msgs.msg'].JointTrajectoryPoint=type('JointTrajectoryPoint',(),{})
+sys.modules['trajectory_msgs.msg'].JointTrajectory=type('JointTrajectory',(),{})
+sys.modules.setdefault('action_msgs.msg',types.ModuleType('action_msgs.msg'))
+sys.modules['action_msgs.msg'].GoalStatusArray=type('GoalStatusArray',(),{})
+sys.modules.setdefault('rclpy.qos',types.ModuleType('rclpy.qos'))
+sys.modules['rclpy.qos'].QoSProfile=lambda **kwargs:types.SimpleNamespace(**kwargs)
+sys.modules['rclpy.qos'].ReliabilityPolicy=types.SimpleNamespace(BEST_EFFORT=1,RELIABLE=2)
+sys.modules['rclpy.qos'].DurabilityPolicy=types.SimpleNamespace(TRANSIENT_LOCAL=1)
 
 sys.modules.setdefault('moveit_msgs.srv', types.ModuleType('moveit_msgs.srv'))
 for name in ('GetMotionPlan', 'GetStateValidity'):
@@ -43,6 +59,33 @@ def hardware_state_request():
 
 
 class RealWorkflowTests(unittest.TestCase):
+    def test_official_position_backend_preserves_registered_power_callbacks(self):
+        from vr_official import OfficialVRServo
+        import os
+        with patch.dict(os.environ, {'OPENARM_VR_BACKEND':'official-position'}), \
+                patch('vr_official.OfficialVRServo', wraps=OfficialVRServo) as factory:
+            self.test_registered_power_services_keep_their_arm_and_direction_after_registration()
+            factory.assert_called_once()
+
+    def test_collision_response_wakes_waiter_and_timeout_cannot_accept_late_result(self):
+        from concurrent.futures import Future
+        import threading
+        client = Mock()
+        node = types.SimpleNamespace(service_clients={'validity': client})
+        future = Future()
+        client.call_async.return_value = future
+        timer = threading.Timer(.01, lambda: future.set_result('validity reply'))
+        timer.start()
+        try:
+            self.assertEqual(RealCoordinator.call(node, 'validity', None, 1), 'validity reply')
+        finally:
+            timer.join()
+        late = Future()
+        client.call_async.return_value = late
+        with self.assertRaises(TimeoutError):
+            RealCoordinator.call(node, 'validity', None, .001)
+        late.set_result('expired')
+
     def test_registered_power_services_keep_their_arm_and_direction_after_registration(self):
         services = {}
         def register(node, kind, name, callback, **kwargs):
@@ -60,7 +103,10 @@ class RealWorkflowTests(unittest.TestCase):
             for name in ('ActionClient', 'ActionServer', 'ServoJog', 'ParkStore'):
                 stack.enter_context(patch.object(real_coordinator, name))
             threads = stack.enter_context(patch.object(real_coordinator.threading, 'Thread'))
-            node = RealCoordinator()
+            node = RealCoordinator(Mock())
+            self.assertEqual({c[0][2] for c in real_coordinator.ActionClient.call_args_list}, {
+                '/execute_trajectory', '/left_gripper_controller/follow_joint_trajectory',
+                '/right_gripper_controller/follow_joint_trajectory'})
             for service, arm, on, target in (
                     ('/openarm_web/left_disable', 'left', False, 'off'),
                     ('/openarm_web/right_disable', 'right', False, 'off'),
@@ -217,6 +263,72 @@ class RealWorkflowTests(unittest.TestCase):
         self.assertEqual(len(forwarded.start_state.joint_state.name), 14)
         node.plans.consume(trajectory('right'), time.monotonic())
         self.assertIsNone(node.gate.current())
+
+    def gripper_planning_case(self):
+        from test_gripper import grip_path
+        node, request, response = self.planning_case()
+        request.motion_plan_request.group_name = 'right_gripper'
+        pose, model = node.read_state()
+        pose['openarm_right_finger_joint1'] = 0.
+        model.limits['openarm_right_finger_joint1'] = (0., .044, .02)
+        node.read_state = lambda: (dict(pose), model)
+        node.pose = lambda: dict(pose)
+        node.snapshot['arms']['right']['controllers'] = [dict(name='right_gripper_controller', state='active', type='joint_trajectory_controller/JointTrajectoryController', claimed_interfaces=['openarm_right_finger_joint1/position'])]
+        response.motion_plan_response.trajectory.data = grip_path()
+        return node, request, response
+
+    def test_gripper_plan_is_cached_without_executing_or_including_wrist_joints(self):
+        node, request, response = self.gripper_planning_case()
+        self.assertEqual(node.plan(request, response).motion_plan_response.error_code.val, 1)
+        node.plans.consume(response.motion_plan_response.trajectory.data, time.monotonic())
+        node.action_client.send_goal_async.assert_not_called()
+
+    def test_gripper_missing_inactive_or_wrong_claimed_controller_refuses_planning(self):
+        for controllers in ([], [dict(name='right_gripper_controller', state='inactive', claimed_interfaces=[])],
+                            [dict(name='right_gripper_controller', state='active', claimed_interfaces=['openarm_left_finger_joint1/position'])]):
+            node, request, response = self.gripper_planning_case()
+            node.snapshot['arms']['right']['controllers'] = controllers
+            self.assertEqual(node.plan(request, response).motion_plan_response.error_code.val, -1)
+            node.call.assert_not_called()
+
+    def test_gripper_goal_identifies_its_arm_for_power_admission(self):
+        node = self.power_node()
+        node.snapshot['arms']['left']['state'] = 'off'
+        request = types.SimpleNamespace(trajectory=types.SimpleNamespace(joint_trajectory=types.SimpleNamespace(joint_names=['openarm_left_finger_joint1'])))
+        self.assertEqual(node.accept_goal(request), 0)
+
+    def test_powered_gripper_can_be_admitted_while_only_the_other_arm_is_off(self):
+        node = self.power_node()
+        node.snapshot['arms']['left']['state'] = 'off'
+        node.snapshot['arms']['right']['controllers'] = [dict(name='right_gripper_controller', state='active', type='joint_trajectory_controller/JointTrajectoryController', claimed_interfaces=['openarm_right_finger_joint1/position'])]
+        request = types.SimpleNamespace(trajectory=types.SimpleNamespace(joint_trajectory=types.SimpleNamespace(joint_names=['openarm_right_finger_joint1'])))
+        self.assertEqual(node.accept_goal(request), 1)
+        self.assertEqual(node.gate.current(), 'motion')
+
+    def test_gripper_action_controller_executes_through_moveit_and_rejects_uncached_or_changed_start(self):
+        from test_gripper import grip_path
+        for change in ('none', 'uncached', 'start', 'controller'):
+            node, goal, handle, pose = self.execution_case('right')
+            data = grip_path(); jt = data['joint_trajectory']
+            goal.request.trajectory.data = data
+            goal.request.trajectory.joint_trajectory = types.SimpleNamespace(joint_names=jt['joint_names'], points=[types.SimpleNamespace(positions=p['positions']) for p in jt['points']])
+            pose['openarm_right_finger_joint1'] = .001 if change == 'start' else 0.
+            node.model = types.SimpleNamespace(limits={'openarm_right_finger_joint1': (0., .044, .02)})
+            node.read_state = lambda: (dict(pose), node.model)
+            node.snapshot['arms'] = {'right': {'state': 'on', 'controllers': [dict(name='right_gripper_controller', state='inactive' if change == 'controller' else 'active', type='position_controllers/GripperActionController', claimed_interfaces=['openarm_right_finger_joint1/position'])]}}
+            node.plans = PlanStore()
+            if change != 'uncached': node.plans.save(data, time.monotonic())
+            completed=handle.get_result_async.return_value.result()
+            def measured_result(*args, **kwargs):
+                pose['openarm_right_finger_joint1']=.044
+                return completed
+            handle.get_result_async.return_value.result=measured_result
+            result = self.execute(node, goal)
+            if change == 'none':
+                self.assertEqual(result.error_code.val, 1); goal.succeed.assert_called_once()
+                node.action_client.send_goal_async.assert_called_once()
+            else:
+                goal.abort.assert_called_once(); node.action_client.send_goal_async.assert_not_called()
 
     def test_right_planning_rejects_a_left_arm_response(self):
         node, request, response = self.planning_case('left')

@@ -158,7 +158,7 @@ ros2 action list -t
 - 不需要旧试验方案的 `OPENARM_REAL_ENABLE` 使能令牌。
 - 不使用 `openarm-can-demo` 代替当前整机 MoveIt 控制链路。
 
-Windows 项目中的旧工具、ZIP、实施计划和推理记录已移至 旧试验归档（仅本机保留，不随仓库上传），不再放在当前 `tools/` 和网站下载目录中。原始驱动备份保留于归档内的 `tools/real-startup/fixtures/original.cpp`、`original.hpp`。此次整理未移动 Ubuntu 上的文件。
+Windows 项目中的旧工具、ZIP、实施计划和推理记录已移至 [归档目录](../_archive/2026-10-22-obsolete-arm-trials/README.md)，不再放在当前 `tools/` 和网站下载目录中。原始驱动备份保留于归档内的 `tools/real-startup/fixtures/original.cpp`、`original.hpp`。此次整理未移动 Ubuntu 上的文件。
 
 此前自定义方案只有抽动、无法完成轨迹，其内部具体原因未最终确认；现在的可用基准是用户已确认正常的原始驱动方案。
 

@@ -13,6 +13,15 @@ GRIPPER_CONTROLLER = '%s_gripper_controller'
 PLANNING_START_BOUNDARY_TOLERANCE = .001
 
 
+def gripper_controller_ready(arm, record):
+    controllers = record.get('controllers', []) if isinstance(record, dict) else []
+    matches = [c for c in controllers if c.get('name') == GRIPPER_CONTROLLER % arm]
+    return (len(matches) == 1 and matches[0].get('state') == 'active' and
+            matches[0].get('type') in ('joint_trajectory_controller/JointTrajectoryController',
+                                     'position_controllers/GripperActionController') and
+            set(matches[0].get('claimed_interfaces', [])) == {'openarm_%s_finger_joint1/position' % arm})
+
+
 def validate_hardware(hardware):
     expected = {'openarm_%s_hardware_interface' % a for a in ('left', 'right')}
     if len(hardware) != 2 or {h['name'] for h in hardware} != expected:
@@ -91,10 +100,31 @@ def planning_start(pose, limits, arm):
 
 
 def validate_trajectory(data, limits, pose, arm=None):
-    jt = data['joint_trajectory']; names = jt['joint_names']; points = jt['points']
     candidates = ARM_JOINTS.values() if arm is None else [ARM_JOINTS.get(arm, [])]
-    if len(names) != 7 or not any(set(names) == set(expected) for expected in candidates) or not points or len(points) > 3000:
+    names = data['joint_trajectory']['joint_names']
+    if len(names) != 7 or not any(set(names) == set(expected) for expected in candidates):
         raise ValueError('Expected a complete seven-joint trajectory for one requested arm')
+    return _validate_joint_path(data, limits, pose, .01)
+
+
+def validate_gripper_trajectory(data, limits, pose, arm):
+    if arm not in ARM_JOINTS or data['joint_trajectory']['joint_names'] != ['openarm_%s_finger_joint1' % arm]:
+        raise ValueError('Expected the requested arm single-finger trajectory')
+    return _validate_joint_path(data, limits, pose, .0001)
+
+
+def validate_command_trajectory(data, limits, pose, arm=None):
+    names = data['joint_trajectory']['joint_names']
+    gripper_arm = next((a for a in ARM_JOINTS if names == ['openarm_%s_finger_joint1' % a]), None)
+    if gripper_arm:
+        if arm is not None and arm != gripper_arm: raise ValueError('Wrong gripper arm')
+        return validate_gripper_trajectory(data, limits, pose, gripper_arm)
+    return validate_trajectory(data, limits, pose, arm)
+
+
+def _validate_joint_path(data, limits, pose, start_tolerance):
+    jt = data['joint_trajectory']; names = jt['joint_names']; points = jt['points']
+    if not points or len(points) > 3000: raise ValueError('Invalid trajectory length')
     if data.get('multi_dof_joint_trajectory', {}).get('points'):
         raise ValueError('Multi-DOF trajectories are not supported')
     previous_time = -1.; previous_positions = None
@@ -105,13 +135,13 @@ def validate_trajectory(data, limits, pose, arm=None):
             raise ValueError('Invalid trajectory time')
         seconds = sec + nsec / 1e9
         positions = point['positions']
-        if seconds <= previous_time or seconds > 120 or len(positions) != 7:
+        if seconds <= previous_time or seconds > 120 or len(positions) != len(names):
             raise ValueError('Invalid trajectory time or dimensions')
         if point.get('effort'):
             raise ValueError('Effort commands are not supported')
         for key in ('velocities', 'accelerations'):
             values = point.get(key, [])
-            if values and (len(values) != 7 or any(not math.isfinite(v) for v in values)):
+            if values and (len(values) != len(names) or any(not math.isfinite(v) for v in values)):
                 raise ValueError('Invalid trajectory derivatives')
         for i, (name, value) in enumerate(zip(names, positions)):
             lo, hi, vmax = limits[name]
@@ -124,7 +154,7 @@ def validate_trajectory(data, limits, pose, arm=None):
             if previous_positions is not None and abs(value - previous_positions[i]) / (seconds - previous_time) > vmax + 1e-6:
                 raise ValueError('Trajectory segment exceeds joint velocity: ' + name)
         previous_time = seconds; previous_positions = positions
-    if any(n not in pose or not math.isfinite(pose[n]) or abs(pose[n] - p) > .01
+    if any(n not in pose or not math.isfinite(pose[n]) or abs(pose[n] - p) > start_tolerance
            for n, p in zip(names, points[0]['positions'])):
         raise ValueError('Trajectory start no longer matches measured joints')
     return previous_time

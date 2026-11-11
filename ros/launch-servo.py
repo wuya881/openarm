@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read the running demo's model/config and launch only two Servo nodes."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,31 @@ import xml.etree.ElementTree as ET
 from coordinator_core import require_mock
 from servo_config import make_servo_config
 from real_core import RealModel, validate_hardware, ARM_JOINTS, SERVO_JOINT_SPEED
+
+
+def runtime_signature(root):
+    digest=hashlib.sha256()
+    for name in ('CMakeLists.txt','servo_node.cpp'):
+        digest.update(name.encode('utf8')+b'\0')
+        digest.update((Path(root)/'servo_runtime'/name).read_bytes())
+    return digest.hexdigest()
+
+
+def servo_runtime(root):
+    root=Path(root)
+    executable=root/'.servo-runtime-build/openarm_web_servo_node'
+    stamp=root/'.servo-runtime-build/source.sha256'
+    try:
+        if executable.is_file() and os.access(str(executable),os.X_OK) and stamp.read_text().strip()==runtime_signature(root):
+            return executable
+    except (OSError,ValueError):pass
+    raise RuntimeError('私有Servo未编译或版本不匹配。先执行 bash ~/openarm-web-ros/build-servo-runtime.sh；不会退回原崩溃启动器。')
+
+
+def servo_entrypoint(root, real):
+    if real:
+        return [str(servo_runtime(root))]
+    return ['ros2', 'run', 'moveit_servo', 'servo_node_main']
 
 
 def verify_hardware(hardware, real=False):
@@ -32,6 +58,7 @@ def model_parameter_names(kind,call):
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--real',action='store_true')
     args=parser.parse_args()
+    entrypoint=servo_entrypoint(Path(__file__).resolve().parent, args.real)
     import yaml
     import rclpy
     from rclpy.node import Node
@@ -85,10 +112,10 @@ def main():
                 params=dict(parameters);params['use_sim_time']=False
                 params['moveit_servo']=make_servo_config(template,arm)
                 file=Path(directory)/(arm+'.yaml');file.write_text(yaml.safe_dump({'/**':{'ros__parameters':params}},allow_unicode=True),encoding='utf-8')
-                command=['ros2','run','moveit_servo','servo_node_main','--ros-args','-r','__node:=openarm_web_servo_'+arm,'--params-file',str(file),
+                command=entrypoint+['--ros-args','-r','__node:=openarm_web_servo_'+arm,'--params-file',str(file),
                          '-r','monitored_planning_scene:=/monitored_planning_scene','-r','planning_scene:=/monitored_planning_scene']
                 children.append(subprocess.Popen(command,start_new_session=True))
-            print('双臂 Servo 节点已启动。未发送点动指令；请保持本终端运行。',flush=True)
+            print('正在启动双臂 Servo，请等待左右节点就绪。请保持本终端运行。',flush=True)
             print(json.dumps({'mode':'real' if args.real else 'mock','frame':'world','output':'coordinator relay','arms':['left','right']}),flush=True)
             while all(child.poll() is None for child in children):time.sleep(0.5)
             raise RuntimeError('Servo 进程退出，请保留终端错误输出；网页点动将锁定')

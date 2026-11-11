@@ -3,6 +3,44 @@
 @import "./styles/motion.css";
 @import "./styles/feedback.css";
 
+/* Compact desktop controls; keep the existing mobile touch target sizes. */
+@media (min-width: 901px) {
+  .motion-workspace .module-head { padding: 6px 10px; }
+  .motion-workspace .home-actions button { min-height: 32px; }
+  .power-body { padding: 8px 10px; }
+  .power-actions button { min-height: 44px; padding: 5px 8px; }
+  .power-actions small { margin-top: 2px; }
+  .power-boundary { margin-top: 6px; line-height: 1.5; }
+  .power-indicators { margin-top: 6px; padding-top: 4px; gap: 2px 6px; }
+  .power-feedback { margin-top: 6px; padding: 5px 7px; }
+  #power-availability { margin-top: 2px; }
+  .power-details { margin-top: 4px; padding-top: 2px; }
+  .ros-motion-module > .module-body { padding: 10px; }
+  .ros-motion-module .hint { margin-top: 6px; line-height: 1.5; }
+  .ros-motion-module .joint { padding: 3px 0; }
+  .joint small { margin-top: 1px; }
+  .ros-grid { gap: 8px; }
+  .ros-grid > div + div { padding-top: 8px; }
+  .target-actions button, #sync { min-height: 30px; }
+  .xyz { margin-top: 7px; }
+  .xyz input { height: 32px; margin-top: 4px; }
+  .jog-toolbar { margin-bottom: 7px; }
+  #jog-focus { min-height: 30px; }
+  .jog-speed-panel { padding: 6px 8px; margin-bottom: 7px; }
+  .jog-speed-values output { line-height: 1.4; }
+  .jog-xy { grid-template-rows: repeat(3,36px); }
+  .ros-jog-controls [data-ros-jog] { min-height: 36px; }
+  .jog-z [data-ros-jog] { min-height: 44px; }
+  .ros-jog-controls .jog-live { padding-top: 6px; gap: 4px 8px; }
+  #jog-plan, #jog-reset { min-height: 32px; }
+  .gripper-controls { margin-top: 6px; padding-top: 6px; gap: 5px 8px; }
+  .gripper-actions button { min-height: 32px; }
+  .gripper-controls .hint { margin: 0; min-height: 1.5em; }
+  #plan-info { margin-top: 8px; padding: 7px 9px; }
+  .motion-actions { margin-top: 8px; padding-top: 8px; gap: 6px 8px; }
+  .motion-actions button { min-height: 36px; }
+}
+
 /* Responsive overrides shared by the control panels. */
 @media (min-width: 1650px) {
   .motion-actions button { padding: 8px; }

@@ -172,13 +172,18 @@
                 <button id="jog-reset" disabled><i data-lucide="rotate-ccw" aria-hidden="true"></i>重置目标</button>
               </div>
             </div>
-            <p class="hint">短按调整青色虚影 2 mm，长按连续调整；不可达时停在最后可达姿态。松开不规划、不运动。先点击“规划虚影位置”，通过碰撞检查后再用下方“执行已规划路径”运行。</p>
+            <p class="hint" title="不可达时保留最后可达姿态；松开不自动规划。">短按调整虚影 2 mm，长按连续调整；松开不运动。先规划虚影，再点击下方执行。</p>
+          </div>
+          <div class="gripper-controls" aria-label="所选臂夹爪开合">
+            <div><strong>夹爪开合</strong><output id="gripper-actual">等待夹爪反馈</output></div>
+            <div class="gripper-actions"><button id="gripper-open" disabled>规划张开</button><button id="gripper-close" disabled>规划闭合</button></div>
+            <p id="gripper-note" class="hint">先规划再执行；位置控制，夹紧力未标定。</p>
           </div>
           <div id="plan-info" aria-live="polite">连接 ROS 后可规划。</div>
           <div class="motion-actions" id="motion-actions">
             <button id="execute" class="primary" disabled><i data-lucide="play" aria-hidden="true"></i>执行已规划路径</button>
             <button id="cancel" disabled><i data-lucide="square" aria-hidden="true"></i>取消执行</button>
-            <p class="hint execution-note">取消将停止 MoveIt 当前轨迹，包括其他界面发起的轨迹。断连后请到 ROS 核实结果。执行只作用于当前模式下刚完成的规划；切换模式会作废已规划路径。</p>
+            <p class="hint execution-note">仅执行当前模式路径，切换模式作废。取消可能停止其他轨迹；断连后到 ROS 核实。</p>
           </div>
         </div>
       </section>
@@ -217,7 +222,7 @@
   <footer><span>OpenArm 1.0 · ROS / MoveIt</span><a href="/model/source.json" target="_blank" rel="noopener">官方模型 · Apache-2.0</a></footer>
   <dialog id="home-confirm" aria-labelledby="home-confirm-title">
     <h2 id="home-confirm-title">双臂回到启动姿态</h2>
-    <p id="home-confirm-description">左臂、右臂将依次规划返回官方 home 姿态，夹爪开合保持不变。归位速度为 10%，任一臂失败即停止后续动作。</p>
+    <p id="home-confirm-description">左臂、右臂将依次规划返回官方 home 姿态，对应夹爪恢复闭合位置。请确认夹爪内无物品或手指。归位速度为 10%，任一阶段失败即停止后续动作。</p>
     <div><button id="home-dismiss">取消</button><button id="home-confirm-start" class="primary"><i data-lucide="rotate-ccw" aria-hidden="true"></i>开始归位</button></div>
   </dialog>
 </div>

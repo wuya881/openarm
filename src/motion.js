@@ -1,5 +1,10 @@
 export function validatePositions(names,positions){if(!Array.isArray(names)||!Array.isArray(positions)||names.length!==positions.length||!names.length)throw Error("关节状态数据不完整");const result={};names.forEach((n,i)=>{if(typeof n!=="string"||!Number.isFinite(positions[i]))throw Error("关节状态含无效值");result[n]=positions[i]});return result;}
 export function startChanged(start,current,tolerance=0.025){return Object.keys(start).some(n=>!Number.isFinite(current[n])||Math.abs(start[n]-current[n])>tolerance);}
+export function targetsAfterExecution(targets,trajectory){
+ const jt=trajectory?.joint_trajectory,end=jt?.points?.at(-1)?.positions;
+ if(!end||end.length!==jt.joint_names.length||end.some(v=>!Number.isFinite(v)))throw Error('执行目标不完整，请显式同步当前姿态');
+ return {...targets,...Object.fromEntries(jt.joint_names.map((name,i)=>[name,end[i]]))};
+}
 // Only synchronized angular goals receive this boundary correction. Measurements
 // and trajectory start states stay untouched; explicit targets remain strict.
 export function jointTargetsFromFeedback(actual,names,limits){

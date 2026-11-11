@@ -8,6 +8,7 @@ from coordinator_core import require_mock, arm_state, joint_names
 from official_ik import OfficialIK,model_signature
 from ik_process import IKProcess
 from collision_speed import collision_speed,COLLISION_SPEED_LIMIT
+from vr_servo import DualVRServo
 
 
 class ServoJog:
@@ -189,6 +190,9 @@ class ServoJog:
             if self.lease.arm and self.lease.phase=='stopping':self.send_joints(self.lease.arm,[0]*7)
 
     def request_stop(self,request,response):
+        vr=getattr(self.node,'vr',None)
+        if self.real and isinstance(vr,DualVRServo) and (vr.starting or vr.lease.phase!='stopped'):
+            return vr.request_stop(request,response)
         with self.node.guard:
             self.stop('网页请求停止')
             if self.real and self.lease.phase=='fault' and not self.starting and not self.stopping:
@@ -275,6 +279,9 @@ class ServoJog:
         finally:self.stopping=False
 
     def relay(self,arm,msg):
+        vr=getattr(self.node,'vr',None)
+        if self.real and isinstance(vr,DualVRServo) and vr.lease.phase in ('armed','active'):
+            vr.relay(arm,msg);return
         # Servo publishes only to this private relay. Paused/stale/unowned output
         # can never overwrite a later MoveIt trajectory on the controller topic.
         with self.node.guard:

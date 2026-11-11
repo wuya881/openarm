@@ -1,11 +1,39 @@
 import unittest
 import importlib.util
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock,patch
 from servo_config import make_servo_config
 
 
 class ServoConfigTests(unittest.TestCase):
+    def test_mock_entrypoint_runs_without_a_real_driver_build(self):
+        path = Path(__file__).with_name('launch-servo.py')
+        spec = importlib.util.spec_from_file_location('mock_servo_launcher', str(path))
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(launcher.servo_entrypoint(root, real=False),
+                             ['ros2', 'run', 'moveit_servo', 'servo_node_main'])
+            with self.assertRaises(RuntimeError):
+                launcher.servo_entrypoint(root, real=True)
+
+    def test_private_runtime_is_required_and_old_sources_cannot_reuse_a_binary(self):
+        path=Path(__file__).with_name('launch-servo.py')
+        spec=importlib.util.spec_from_file_location('servo_runtime_guard',str(path));module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            with self.assertRaises(RuntimeError):module.servo_runtime(root)
+            (root/'servo_runtime').mkdir()
+            for name in ('CMakeLists.txt','servo_node.cpp'):(root/'servo_runtime'/name).write_text('version1')
+            build=root/'.servo-runtime-build';build.mkdir()
+            (build/'openarm_web_servo_node').write_text('test double')
+            (build/'source.sha256').write_text(module.runtime_signature(root))
+            with patch.object(module.os,'access',return_value=True):
+                self.assertEqual(module.servo_runtime(root),build/'openarm_web_servo_node')
+                (root/'servo_runtime/servo_node.cpp').write_text('version2')
+                with self.assertRaises(RuntimeError):module.servo_runtime(root)
+
     def test_launcher_lists_all_parameter_namespaces_before_filtering(self):
         path=Path(__file__).with_name('launch-servo.py')
         spec=importlib.util.spec_from_file_location('servo_launcher',str(path));module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)

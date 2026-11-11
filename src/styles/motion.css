@@ -1,6 +1,13 @@
 .ros-motion-module:focus-visible { outline: 3px solid #2b88bd; outline-offset: 3px; }
 .ros-motion-module { display: flex; flex-direction: column; }
-.ros-motion-module > .module-body { flex: 1; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 1fr auto auto; grid-template-areas: "inputs" "feedback" "execution"; }
+.ros-motion-module > .module-body { flex: 1; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 1fr auto auto auto; grid-template-areas: "inputs" "gripper" "feedback" "execution"; }
+.gripper-controls { grid-area: gripper; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
+.gripper-controls strong { font-size: 12px; }
+.gripper-controls output { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
+.gripper-actions { display: flex; gap: 8px; margin-left: auto; }
+.gripper-actions button { min-height: 36px; padding: 6px 10px; font-size: 11px; }
+.gripper-controls .hint { flex-basis: 100%; margin: 0; min-height: 2.8em; }
+@media(max-width:600px){ .gripper-actions button { min-height:44px; } }
 .ros-motion-module .motion-group { grid-area: inputs; min-width: 0; align-self: start; }
 /* Reserve the taller mode's space while the inactive controls stay invisible and inert. */
 .ros-motion-module .motion-group[hidden] { display: block !important; visibility: hidden; pointer-events: none; }
