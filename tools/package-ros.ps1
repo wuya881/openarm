@@ -15,7 +15,7 @@ $fileNames = @(
     'vr_validity.py', 'probe_vr_validity.py'
     'official_webxr_core.py', 'official_webxr_bridge.py', 'official_webxr_assets.py',
     'official_webxr_server.py', 'start-official-webxr.sh', 'start-linux.sh', 'LINUX_DEPLOY.md'
-    'dora_workbench.py', 'dora_can_v1.py', 'dora_start_pose.py', 'start-dora-workbench.sh', 'linux_workbench.py', 'head_camera.py'
+    'dora_workbench.py', 'dora_can_v1.py', 'dora_start_pose.py', 'start-dora-workbench.sh', 'linux_workbench.py', 'head_camera.py', 'setup_cameras.py'
     'official_robot_model.js', 'official_robot_model.json'
     'MODEL_LICENSE.txt', 'gravity_model.py', 'gravity_preview.py'
     'gravity_export.py', 'gravity_prepare.py', 'gravity_guard.py', 'gravity_session.py'

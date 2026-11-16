@@ -31,10 +31,29 @@ ARM_JOINTS = {'openarm_{}_joint{}'.format(side, joint)
               for side in ('left', 'right') for joint in range(1, 8)}
 DISPLAY_JOINTS = ARM_JOINTS | {'openarm_left_finger_joint1', 'openarm_right_finger_joint1'}
 CAMERA_ENV = {
-    '/camera/head.jpg': 'OPENARM_HEAD_CAMERA',
-    '/camera/left-wrist.jpg': 'OPENARM_LEFT_WRIST_CAMERA',
     '/camera/right-wrist.jpg': 'OPENARM_RIGHT_WRIST_CAMERA',
+    '/camera/left-wrist.jpg': 'OPENARM_LEFT_WRIST_CAMERA',
+    '/camera/head.jpg': 'OPENARM_HEAD_CAMERA',
 }
+
+
+def open_cameras(stack, env):
+    previews = {}
+    started = False
+    for route, variable in CAMERA_ENV.items():
+        device = env.get(variable)
+        if device and started:
+            # Let each USB stream start before opening the next camera.
+            time.sleep(2 if route == '/camera/head.jpg' else 1)
+        previews[route] = stack.enter_context(CameraPreview(
+            device,
+            input_format=env.get(variable + '_FORMAT') or 'mjpeg',
+            video_size=env.get(variable + '_SIZE') or '800x600',
+            framerate=env.get(variable + '_FPS') or None,
+        ))
+        if device:
+            started = True
+    return previews
 
 
 class JointFeedback:
@@ -363,10 +382,7 @@ def main():
     except (OSError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Cannot load or create the HTTPS certificate: {}\n'.format(error))
     with ExitStack() as cameras, ThreadingHTTPServer((address, 8447), WorkbenchHandler) as server:
-        server.cameras = {
-            route: cameras.enter_context(CameraPreview(os.environ.get(variable)))
-            for route, variable in CAMERA_ENV.items()
-        }
+        server.cameras = open_cameras(cameras, os.environ)
         try:
             server.start_pose = load_start_pose()
         except (ImportError, OSError, KeyError, TypeError, ValueError) as error:

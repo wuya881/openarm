@@ -40,24 +40,30 @@
 </main>
 <script type="module" src="./workspace.mjs"></script>
 <script>
+const previewInterval = 1000 / 15;
 document.querySelectorAll('[data-camera]').forEach(card => {
   const image = card.querySelector('.camera-image');
   const empty = card.querySelector('.camera-empty');
   const state = card.querySelector('.camera-name span');
+  let requestedAt = 0;
 
   function refresh() {
     if (document.hidden) {
       setTimeout(refresh, 400);
       return;
     }
+    requestedAt = performance.now();
     image.src = '/camera/' + card.dataset.camera + '.jpg?t=' + Date.now();
   }
 
   function update(online) {
-    image.hidden = !online;
-    empty.hidden = online;
-    state.textContent = online ? '画面在线' : '未连接';
-    setTimeout(refresh, online ? 400 : 2000);
+    if (image.hidden === online) {
+      image.hidden = !online;
+      empty.hidden = online;
+      state.textContent = online ? '画面在线' : '未连接';
+    }
+    const elapsed = performance.now() - requestedAt;
+    setTimeout(refresh, online ? Math.max(0, previewInterval - elapsed) : 2000);
   }
 
   image.onload = () => update(true);

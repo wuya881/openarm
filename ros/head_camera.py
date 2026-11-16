@@ -20,8 +20,11 @@ def split_jpegs(data, limit=4 * 1024 * 1024):
 
 
 class CameraPreview:
-    def __init__(self, device):
+    def __init__(self, device, *, input_format='mjpeg', video_size='800x600', framerate=None):
         self.device = device
+        self.input_format = input_format
+        self.video_size = video_size
+        self.framerate = framerate
         self.frame = None
         self.received = 0
         self.lock = threading.Lock()
@@ -30,19 +33,22 @@ class CameraPreview:
     def __enter__(self):
         if not self.device:
             return self
+        input_args = ['-f', 'v4l2', '-input_format', self.input_format, '-video_size', self.video_size]
+        if self.framerate:
+            input_args.extend(['-framerate', self.framerate])
         self.process = subprocess.Popen([
             'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
-            '-f', 'v4l2', '-input_format', 'mjpeg', '-video_size', '800x600', '-i', self.device,
-            '-vf', 'fps=5', '-q:v', '4',
+            *input_args, '-i', self.device,
+            '-vf', 'fps=15', '-q:v', '4',
             '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
-        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ], stdout=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         return self
 
     def _read(self):
         pending = b''
         while self.process and self.process.stdout:
-            chunk = self.process.stdout.read(16384)
+            chunk = self.process.stdout.read1(16384)
             if not chunk:
                 break
             frames, pending = split_jpegs(pending + chunk)

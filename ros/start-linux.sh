@@ -5,10 +5,12 @@ usage() {
   cat <<'EOF'
 Usage:
   bash start-linux.sh check
+  bash start-linux.sh check-real
   bash start-linux.sh start --listen LAN_IP [--clients CIDR] [--can-feedback --swap-can]
   bash start-linux.sh real
 
 start runs the workbench and simulation. real explicitly starts official Dora hardware control.
+check-real locates the installed Dora IK entry point without starting hardware or syncing dependencies.
 OPENARM_DORA_DIR selects the installed Dora checkout (default: ~/dora-openarm-data-collection).
 OPENARM_DORA_CONFIG selects the startup preset read by the workbench and simulation.
 OPENARM_OFFICIAL_PORT selects the real backend port (real mode currently requires 8443).
@@ -22,7 +24,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 mode=${1:---help}
 case "$mode" in
   --help|-h) usage; exit 0 ;;
-  check|start|real) shift ;;
+  check|check-real|start|real) shift ;;
   *) usage >&2; exit 2 ;;
 esac
 if [[ "$mode" == start ]]; then
@@ -91,6 +93,20 @@ load_start_pose()
 print('OPENARM_LINUX_CHECK_OK')
 PY
     ;;
+  check-real)
+    export PATH="$HOME/.local/bin:$PATH"
+    cd -- "$repo"
+    [[ -x scripts/dora-envsubst && -r dataflow.yaml ]] || fail 'Official Dora dataflow is missing.'
+    source .venv/bin/activate
+    command -v dora >/dev/null || fail "Dora CLI is missing from the startup environment: $repo"
+    command -v uv >/dev/null || fail 'uv is missing from the startup environment.'
+    printf 'Dora project: %s\n' "$repo"
+    printf 'uv project environment: %s\n' "${UV_PROJECT_ENVIRONMENT:-$repo/.venv}"
+    if ! ik=$(uv run --no-sync which dora-openarm-ik) || [[ ! -x "$ik" ]]; then
+      fail 'Cannot locate dora-openarm-ik in the existing uv environment. Compare with the previously working startup environment. No hardware was started.'
+    fi
+    printf 'IK executable: %s\nOPENARM_REAL_CHECK_OK\n' "$ik"
+    ;;
   start)
     camera_config="$HOME/.config/openarm/cameras.env"
     if [[ -f "$camera_config" ]]; then
@@ -126,7 +142,7 @@ PY
     [[ -s "$cert_dir/server.crt" && -s "$cert_dir/server.key" ]] ||
       fail 'Set up the official Dora WebXR certificate first with nodes/dora-openarm-webxr/example/prepare_tls.sh.'
     for iface in can0 can1; do
-      ip -brief link show dev "$iface" | awk '$2 == "UP" {up=1} END {exit !up}' ||
+      ip -o link show dev "$iface" | grep -E '^[^<]*<([^>]*,)?UP(,[^>]*)?>' >/dev/null ||
         fail "$iface must be UP. Confirm the physical CAN connections and bitrate first."
     done
     exec 9>"$repo/.openarm-real.lock"

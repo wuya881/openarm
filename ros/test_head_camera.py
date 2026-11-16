@@ -1,9 +1,11 @@
+from contextlib import ExitStack
 from io import BytesIO
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 from head_camera import split_jpegs
+import linux_workbench
 from linux_workbench import WorkbenchHandler
 
 
@@ -21,6 +23,31 @@ class SplitJpegTests(unittest.TestCase):
         frames, rest = split_jpegs(b'x' * 1024, limit=100)
         self.assertEqual(frames, [])
         self.assertLessEqual(len(rest), 1)
+
+
+class CameraStartupTests(unittest.TestCase):
+    def test_realsense_uses_its_own_input_after_the_wrist_cameras(self):
+        env = {
+            'OPENARM_RIGHT_WRIST_CAMERA': '/dev/right',
+            'OPENARM_LEFT_WRIST_CAMERA': '/dev/left',
+            'OPENARM_HEAD_CAMERA': '/dev/color',
+            'OPENARM_HEAD_CAMERA_FORMAT': 'yuyv422',
+            'OPENARM_HEAD_CAMERA_SIZE': '640x480',
+            'OPENARM_HEAD_CAMERA_FPS': '15',
+        }
+        with ExitStack() as stack, patch('head_camera.subprocess.Popen') as ffmpeg, \
+                patch('head_camera.threading.Thread'), patch('linux_workbench.time.sleep') as delay:
+            previews = linux_workbench.open_cameras(stack, env)
+            self.assertEqual(previews['/camera/head.jpg'].device, '/dev/color')
+        inputs = [args[args.index('-f'):args.index('-i') + 2]
+                  for args in (entry[0][0] for entry in ffmpeg.call_args_list)]
+        self.assertEqual(inputs, [
+            ['-f', 'v4l2', '-input_format', 'mjpeg', '-video_size', '800x600', '-i', '/dev/right'],
+            ['-f', 'v4l2', '-input_format', 'mjpeg', '-video_size', '800x600', '-i', '/dev/left'],
+            ['-f', 'v4l2', '-input_format', 'yuyv422', '-video_size', '640x480',
+             '-framerate', '15', '-i', '/dev/color'],
+        ])
+        self.assertEqual(delay.call_args_list, [call(1), call(2)])
 
 
 class CameraRoutesTests(unittest.TestCase):
