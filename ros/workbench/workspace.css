@@ -60,6 +60,14 @@ button:disabled { opacity: .45; cursor: default; }
 .value { font-variant-numeric: tabular-nums; color: #276f5d; }
 .buttons { display: grid; gap: 9px; }
 .note { font-size: 12px; line-height: 1.7; color: #697b73; margin: 13px 0 0; }
+.voice-control { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 13px; }
+.voice-control h3 { font-size: 13px; margin: 0 0 8px; }
+#voice-hold { width: 100%; touch-action: none; user-select: none; }
+#voice-hold:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+#voice-hold[data-listening="true"] { background: var(--green); color: white; }
+.voice-control .note, #voice-status { margin: 7px 0 0; font-size: 12px; line-height: 1.55; }
+#voice-status { color: #176151; overflow-wrap: anywhere; }
+#voice-status[data-error="true"] { color: #9a3523; }
 .camera-section { margin-top: 22px; }
 .section-line { display: flex; justify-content: space-between; align-items: center; }
 .section-line small { color: #77867e; font-size: 12px; }
@@ -69,10 +77,36 @@ button:disabled { opacity: .45; cursor: default; }
 .camera-image[hidden], .camera-empty[hidden] { display: none; }
 .camera-name { display: flex; justify-content: space-between; padding: 13px 15px; font-size: 12px; }
 .camera-name span { color: #8d9a92; }
-.bottom { margin-top: 20px; padding: 18px 22px; display: flex; gap: 22px; align-items: center; }
-.task-label { font-size: 11px; letter-spacing: 1px; color: #7c8c82; }
-.task-name { font-size: 15px; margin: 4px 0; }
-.progress { margin-left: auto; font-size: 12px; color: #7b8b82; }
+.capture-panel { margin-top: 20px; }
+#capture-hint { font-size: 13px; color: #435d55; }
+#capture-batches a { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; min-height: 44px; }
+#capture-batches a span { color: #435d55; }
+.capture-controls select:focus-visible, .capture-directory a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.capture-controls, .capture-last { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.capture-controls select { font: inherit; color: inherit; padding: 9px 12px; border: 1px solid #cbd7cd; border-radius: 7px; background: white; }
+.capture-state { margin: 12px 0 0; color: #405e50; font-size: 13px; }
+.capture-state[data-recording="true"] { font-weight: 700; color: #a13d26; }
+.capture-last, .capture-directory, .capture-review { border-top: 1px solid #dde8de; margin-top: 14px; padding-top: 12px; }
+.capture-panel [hidden] { display: none; }
+.capture-last { justify-content: space-between; font-size: 13px; }
+.capture-quality { margin-top: 10px; font-size: 13px; }
+.capture-quality p { color: #405e50; font-weight: 700; margin: 0; }
+.capture-quality[data-status="warn"] p { color: #7b4a19; }
+.capture-quality[data-status="fail"] p { color: #a13d26; }
+.capture-quality ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; }
+.capture-quality button { padding: 4px 8px; text-align: left; font-size: inherit; }
+.capture-directory { font-size: 13px; }
+.capture-directory summary { cursor: pointer; font-weight: 700; }
+.capture-directory code { overflow-wrap: anywhere; }
+.capture-directory ul { display: grid; gap: 6px; padding-left: 20px; }
+.capture-directory button { padding: 4px 8px; font-size: inherit; }
+.capture-views { display: grid; grid-template-columns: repeat(2, minmax(0, 320px)); gap: 12px; margin-bottom: 12px; }
+.capture-views figure { margin: 0; font-size: 12px; }
+.capture-views img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #e5ece6; }
+.capture-views figcaption { padding-top: 4px; }
+#capture-timeline { flex: 1 1 120px; max-width: 460px; accent-color: var(--green); }
+#capture-time { font-variant-numeric: tabular-nums; }
+#capture-positions { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #status { font-size: 12px; white-space: pre-wrap; line-height: 1.6; margin: 14px 0 0; color: #597167; }
 .error { color: #a13d26 !important; }
 a { color: var(--green); }
@@ -88,8 +122,6 @@ a { color: var(--green); }
   .side, .cameras { grid-template-columns: 1fr; }
   .heading { align-items: start; gap: 15px; }
   h1 { font-size: 24px; }
-  .bottom { align-items: start; flex-direction: column; }
-  .progress { margin: 0; }
   .live { max-width: 150px; }
   .model-foot { gap: 8px; flex-wrap: wrap; }
 }

@@ -59,4 +59,4 @@ bash ~/openarm-web-ros/start-linux.sh start --listen "$openarm_ip" --can-feedbac
 bash ~/openarm-web-ros/start-linux.sh real
 ```
 
-启动器按官方 `LEADER=webxr ROBOT=pedestal` 数据流运行。官方实机 WebXR 后端使用本机 TCP `8443`，官方采集界面使用 `8000`；实机启动器目前仅支持 8443。日常使用时，两个终端分别保留，Quest 打开工作台 `8447` 的地址。启动前必须核对现场 1.0 配置及左右臂电机通信；左臂无回应时不得继续实机控制。
+启动器根据本机官方 WebXR 和 pedestal 配置生成工作台实机数据流，仿真与实机共同使用 1.0 运动学模型。运行 `bash ~/openarm-web-ros/start-linux.sh check-real` 可在没有设备时检查环境。实机 WebXR 后端使用本机 TCP `8443`，官方采集界面使用 `8000`。日常使用时保留两个终端，Quest 打开工作台 `8447` 地址。Dora 完成启动并报告双臂关节后，首页会自动跟随实测姿态。VR 仿真只在头显里更新虚拟模型。先松开两键，再扣前扳机对齐，侧握键控制手臂跟随。启动前核对现场 1.0 配置及左右臂电机通信。

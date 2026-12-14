@@ -20,7 +20,13 @@ def official_real_module(source):
     if source.count(start) != 1 or source.count('document.getElementById("start").addEventListener') != 1:
         raise RuntimeError('Official WebXR Start contract changed')
     source = source.split(start, 1)[0]
-    source = replace_once(source, 'if (navigator.xr) {', '''export async function startRealXR(session) {
+    source = replace_once(source, 'runningSession = session;', 'runningSession = session; workbenchSpace = crypto.randomUUID();')
+    source = replace_once(source, 'type: "frame",',
+                          'type: "frame", space_id: workbenchSpace, visibility: session.visibilityState,')
+    source = replace_once(source, '.then(([viewerSpace, localSpace]) => {',
+                          '.then(([viewerSpace, localSpace]) => {\n        localSpace.addEventListener("reset", () => { workbenchSpace = crypto.randomUUID(); });')
+    source = replace_once(source, 'if (navigator.xr) {', '''export async function startRealXR(session, cameraSource = null) {
+  let workbenchSpace;
   const lifetime = new AbortController();
   session.addEventListener("end", () => lifetime.abort(), { once: true });
   const timeout = setTimeout(() => lifetime.abort(), 12000);
@@ -37,6 +43,12 @@ def official_real_module(source):
     return (await response.json()).sdp;
   }}).then((opened) => {
     if (cancelled()) { opened.close(); throw Error("实机会话已退出"); }''')
+    source = replace_once(source, 'if (configuration.view === "stereo") {', '''if (cameraSource) {
+      const cameraView = { panel: { distance: 1.2, width: 1.16 } };
+      cameraPanel = createCameraPanel(cameraView, null, cameraSource());
+    } else if (configuration.view === "stereo") {''')
+    source = replace_once(source, 'const panelSpace = panel.lock === "head" ? viewerSpace : localSpace;',
+                          'const panelSpace = cameraSource || panel.lock === "head" ? viewerSpace : localSpace;')
     return source + '''  try {
     const ready = await Promise.race([sessionReady, stopped]);
     if (cancelled() || !connection) throw Error("官方 Dora 连接已结束");
@@ -44,12 +56,21 @@ def official_real_module(source):
     onSessionStart(session);
   } catch (error) {
     lifetime.abort();
+    cameraPanel?.close();
     throw error;
   } finally {
     clearTimeout(timeout);
   }
 }
 '''
+
+
+def official_real_camera_panel(source):
+    source = replace_once(source, 'constructor(configuration, track) {', 'constructor(configuration, track, source) {')
+    source = replace_once(source, 'this.#source = track ? createVideoSource(track) : null;',
+                          'this.#source = source ?? (track ? createVideoSource(track) : null);')
+    source = replace_once(source, 'createCameraPanel(configuration, track) {', 'createCameraPanel(configuration, track, source) {')
+    return replace_once(source, 'new CameraPanel(configuration, track);', 'new CameraPanel(configuration, track, source);')
 
 
 def official_real_connection(source):

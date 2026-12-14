@@ -11,15 +11,20 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import ssl
 import subprocess
 import tempfile
 from threading import Event, Thread
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+from capture_export import export_batch
 from dora_start_pose import load_start_pose
-from official_webxr_assets import official_real_connection, official_real_module
+from dora_live_feedback import read_capture_feedback, read_feedback
+from fruit_capture import CaptureError, FruitCapture, capture_root
+from official_webxr_assets import official_real_camera_panel, official_real_connection, official_real_module
 from head_camera import CameraPreview
+from voice_commands import AUDIO_FORMATS, AUDIO_MAX_BYTES, VoiceError, VoiceRecognizer, match_command
 
 
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +40,19 @@ CAMERA_ENV = {
     '/camera/left-wrist.jpg': 'OPENARM_LEFT_WRIST_CAMERA',
     '/camera/head.jpg': 'OPENARM_HEAD_CAMERA',
 }
+CAPTURE_ROUTES = {'overhead': '/camera/head.jpg', 'wrist_right': '/camera/right-wrist.jpg'}
+CAPTURE_FILE = re.compile(r'/fruit-capture/([0-9a-f]{32})/(samples\.jsonl|(?:overhead|wrist_right)-[0-9]{6,}\.jpg)')
+CAPTURE_QUALITY = re.compile(r'/fruit-capture/([0-9a-f]{32})/quality')
+CAPTURE_DOWNLOAD = re.compile(r'/fruit-capture/batches/([a-z_]+)/([0-9a-f]{32})[.]zip')
+
+
+def capture_inputs(cameras):
+    inputs = read_capture_feedback()
+    for name, route in CAPTURE_ROUTES.items():
+        sample = cameras[route].sample()
+        if sample:
+            inputs[name] = sample
+    return inputs
 
 
 def open_cameras(stack, env):
@@ -141,24 +159,24 @@ def can_feedback(swap_can=False):
 
 
 def official_dora_page(host, port=8443):
-    """Recognize the installed official page without starting a session."""
+    """Only offer a real session routed through the workbench 1.0 solver."""
     connection = http.client.HTTPSConnection(host, port, context=LOCAL_TLS, timeout=1.5)
     try:
         connection.request('GET', '/openarm-info')
         response = connection.getresponse()
-        if response.status != 404:
+        if response.status != 200:
             return False
-        response.read(8192)
-        connection.close()
-        connection.request('GET', '/')
-        response = connection.getresponse()
-        page = response.read(65536)
-        return (response.status == 200 and b'<title>OpenArm VR teleoperation</title>' in page
-                and b'id="start"' in page)
-    except (OSError, http.client.HTTPException):
+        info = json.loads(response.read(8192))
+        return (isinstance(info,dict) and info.get('mode') == 'dora-real-v1' and
+                info.get('protocol') == 1 and info.get('actuators') is True)
+    except (OSError, ValueError, http.client.HTTPException):
         return False
     finally:
         connection.close()
+
+
+def dora_entry_ready(server):
+    return server.official_entry and official_dora_page('127.0.0.1', server.official_port)
 
 
 @contextmanager
@@ -214,10 +232,51 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.asset(SITE / name, SITE)
         elif path.path == '/workspace_transport.mjs':
             self.asset(ROOT / 'workspace_transport.mjs', ROOT)
+        elif path.path == '/voice/status':
+            self.send_json(200, {'ready': self.server.voice is not None})
+        elif path.path.startswith('/fruit-capture/'):
+            capture = getattr(self.server, 'capture', None)
+            replay = CAPTURE_FILE.fullmatch(path.path)
+            quality = CAPTURE_QUALITY.fullmatch(path.path)
+            download = CAPTURE_DOWNLOAD.fullmatch(path.path)
+            if capture is not None and path.path == '/fruit-capture/status':
+                self.send_json(200, capture.status())
+            elif capture is not None and path.path == '/fruit-capture/directory':
+                task = parse_qs(path.query, keep_blank_values=True).get('task')
+                try:
+                    listing = capture.directory(task[0]) if task else capture.directory()
+                except CaptureError as error:
+                    self.send_json(400, {'error': str(error)})
+                    return
+                self.send_json(200, listing)
+            elif capture is not None and download:
+                self.download_batch(capture, download[1], download[2])
+            elif capture is not None and quality:
+                report = capture.quality(quality[1])
+                if report is None:
+                    self.send_error(404)
+                else:
+                    self.send_json(200, report)
+            elif capture is not None and replay:
+                candidate = capture.replay_path(replay[1], replay[2])
+                if candidate is None:
+                    self.send_error(404)
+                    return
+                folder = capture.episode_folder(replay[1])
+                if folder is None:
+                    self.send_error(404)
+                    return
+                base = folder if folder in candidate.parents else folder.parent.parent / 'openarm_dataset'
+                self.asset(candidate, base)
+            else:
+                self.send_error(404)
         elif path.path == '/openarm-feedback':
             feedback = getattr(self.server, 'feedback', None)
-            sample = feedback.snapshot() if feedback is not None else None
-            payload = {'enabled': feedback is not None, 'sample': sample,
+            dora_enabled = getattr(self.server, 'official_entry', False)
+            sample = read_feedback() if dora_enabled else None
+            if sample is None and feedback is not None:
+                sample = feedback.snapshot()
+            payload = {'enabled': dora_enabled or feedback is not None, 'sample': sample,
                        'startup': self.server.start_pose}
             if sample is None and isinstance(feedback, CanFeedback):
                 payload['missing_joints'] = sorted(ARM_JOINTS - feedback.fresh().keys())
@@ -225,7 +284,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.headers_for(200, 'application/json', len(data))
             self.wfile.write(data)
         elif path.path in CAMERA_ENV:
-            frame = self.server.cameras[path.path].latest()
+            preview = self.server.cameras[path.path]
+            frame = preview.latest(max_age=0.5) if path.query == 'xr=1' else preview.latest()
             if frame is None:
                 self.send_error(503, 'Camera has no fresh frame')
                 return
@@ -233,8 +293,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.wfile.write(frame)
         elif path.path == '/dora-real-entry':
             port = self.server.official_port
-            ready = self.server.official_entry and official_dora_page('127.0.0.1', port)
-            url = 'https://{}:{}/'.format(self.server.server_address[0], port) if ready else None
+            url = ('https://{}:{}/'.format(self.server.server_address[0], port)
+                   if dora_entry_ready(self.server) else None)
             data = json.dumps({'url': url}).encode('utf-8')
             self.headers_for(200, 'application/json', len(data))
             self.wfile.write(data)
@@ -246,10 +306,38 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def download_batch(self, capture, task, batch):
+        try:
+            root = capture.dataset_path(task)
+        except CaptureError:
+            self.send_error(404)
+            return
+        folder = root / batch
+        if folder.resolve() != folder or not (folder / 'metadata.yaml').is_file():
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/zip')
+        self.send_header('Content-Disposition', 'attachment; filename="{}-{}.zip"'.format(task, batch))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        try:
+            export_batch(self.wfile, root, batch)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_POST(self):
         if not self.permitted():
             return
         path = urlsplit(self.path)
+        if path.path == '/voice/recognize':
+            self.recognize_voice()
+            return
+        if path.path in ('/fruit-capture/start', '/fruit-capture/finish', '/fruit-capture/cancel'):
+            self.capture_command(path.path.rsplit('/', 1)[1])
+            return
         mode = {'/sim/offer': 'simulation', '/dora/offer': 'dora-probe'}.get(path.path)
         official = path.path == '/official-real/offer' and self.server.official_entry and not path.query
         if (not official and (mode is None or path.query != 'openarm_mode=' + mode) or
@@ -265,6 +353,69 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.send_error(413)
             return
         self.forward(path.path, path.query, self.rfile.read(size))
+
+    def recognize_voice(self):
+        if self.headers.get('Origin') != self.server.origin:
+            self.send_error(403)
+            return
+        recognizer = self.server.voice
+        if recognizer is None:
+            self.send_json(503, {'error': 'Ubuntu 语音服务未配置。'})
+            return
+        media_type = self.headers.get_content_type()
+        if media_type not in AUDIO_FORMATS:
+            self.send_json(415, {'error': '浏览器录音格式不受支持。'})
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            size = 0
+        if not 0 < size <= AUDIO_MAX_BYTES:
+            self.send_json(413, {'error': '录音为空或过长，请重新说一遍。'})
+            return
+        audio = self.rfile.read(size)
+        if len(audio) != size:
+            self.send_json(400, {'error': '录音上传中断，请再试一次。'})
+            return
+        try:
+            transcript = recognizer.transcribe(audio, media_type)
+        except VoiceError as error:
+            self.send_json(error.status, {'error': str(error)})
+            return
+        self.send_json(200, {'transcript': transcript, 'command': match_command(transcript),
+                             'model_ready': False})
+
+    def capture_command(self, operation):
+        capture = getattr(self.server, 'capture', None)
+        if capture is None:
+            self.send_error(404)
+            return
+        if (self.headers.get('Origin') != self.server.origin or
+                self.headers.get_content_type() != 'application/json'):
+            self.send_error(403)
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 1024:
+                self.send_error(413)
+                return
+            payload = json.loads(self.rfile.read(size))
+            if not isinstance(payload, dict):
+                raise ValueError('Expected a JSON object')
+        except ValueError:
+            self.send_error(400)
+            return
+        try:
+            self.send_json(200, capture.command(operation, payload))
+        except CaptureError as error:
+            self.send_json(409, {'error': str(error)})
+        except OSError:
+            self.send_json(500, {'error': '无法写入采集目录，请检查磁盘和权限。'})
+
+    def send_json(self, status, payload):
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.headers_for(status, 'application/json; charset=utf-8', len(data))
+        self.wfile.write(data)
 
     def asset(self, candidate, base):
         candidate = candidate.resolve()
@@ -320,6 +471,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 data = official_real_module(data.decode('utf-8')).encode('utf-8')
             if response.status == 200 and official and route == '/connection.js':
                 data = official_real_connection(data.decode('utf-8')).encode('utf-8')
+            if response.status == 200 and official and route == '/panel.js':
+                data = official_real_camera_panel(data.decode('utf-8')).encode('utf-8')
             kind = response.getheader('Content-Type', 'application/octet-stream')
             self.headers_for(response.status, kind, len(data))
             self.wfile.write(data)
@@ -381,8 +534,19 @@ def main():
         context.load_cert_chain(str(cert), str(key))
     except (OSError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Cannot load or create the HTTPS certificate: {}\n'.format(error))
+
+    def stop_on_term(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop_on_term)
     with ExitStack() as cameras, ThreadingHTTPServer((address, 8447), WorkbenchHandler) as server:
+        server.official_entry = args.official_dora_entry
+        server.official_port = args.official_port
+        server.voice = VoiceRecognizer.configured()
         server.cameras = open_cameras(cameras, os.environ)
+        server.capture = (cameras.enter_context(FruitCapture(
+            capture_root(), lambda: capture_inputs(server.cameras), dora_ready=lambda: dora_entry_ready(server)))
+            if server.official_entry else None)
         try:
             server.start_pose = load_start_pose()
         except (ImportError, OSError, KeyError, TypeError, ValueError) as error:
@@ -390,8 +554,6 @@ def main():
             print('DORA_STARTUP_UNAVAILABLE: {}'.format(error), flush=True)
         with (can_feedback(args.swap_can) if args.can_feedback else ros_feedback(args.ros_feedback)) as source:
             server.feedback = source
-            server.official_entry = args.official_dora_entry
-            server.official_port = args.official_port
             server.clients = args.clients or ipaddress.ip_network(address + '/24', strict=False)
             server.origin = 'https://{}:8447'.format(address)
             server.socket = context.wrap_socket(server.socket, server_side=True)

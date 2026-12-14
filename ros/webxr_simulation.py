@@ -5,19 +5,9 @@ import hashlib
 import math
 import time
 from coordinator_core import joint_names
-from official_ik import OfficialIK
-from official_position import NominalIK
+from dora_v1_motion import V1MotionIK as SimulationIK, relative_target, simulation_hand
 from official_webxr_core import FrameStream, ARMS, finite
-from vr_kinematics import FKModel, multiply, inverse, limited, rotation_vector, axis_angle, norm
-
-
-class SimulationArmIK(OfficialIK):
-    max_joint_speed = 1.5
-
-
-class SimulationIK(NominalIK):
-    arm_solver = SimulationArmIK
-    linear_limit, angular_limit, max_joint_speed = .15, 1.2, 1.5
+from vr_kinematics import FKModel
 
 
 class SimulationFrames(FrameStream):
@@ -120,16 +110,11 @@ class SimulationAdapter:
                 self.positions[joint] = .044  # Open limit of the v1 finger joint, in meters.
 
     def target(self, arm, hand):
+        pose = simulation_hand(hand)
         if arm not in self.anchors:
-            self.anchors[arm]=(list(hand['position']),list(hand['quaternion']),self.model.tcp(arm,self.positions))
-        start,rotation,origin=self.anchors[arm]
-        p=hand['position']
-        delta=limited([-(p[2]-start[2])*.5,-(p[0]-start[0])*.5,(p[1]-start[1])*.5],.3)
-        mapping=[.5,-.5,-.5,.5]
-        turn=multiply(multiply(mapping,multiply(hand['quaternion'],inverse(rotation))),inverse(mapping))
-        rv=limited(rotation_vector(turn),math.pi*.75);angle=norm(rv)
-        q=multiply(axis_angle(rv,angle),origin[1]) if angle>1e-10 else list(origin[1])
-        return ([a+b for a,b in zip(origin[0],delta)],q)
+            self.anchors[arm] = (pose, self.model.tcp(arm,self.positions))
+        start, origin = self.anchors[arm]
+        return relative_target(start,pose,origin)
 
     def push(self):
         now=self.now()

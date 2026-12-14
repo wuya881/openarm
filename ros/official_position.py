@@ -52,7 +52,9 @@ class NominalIK:
             solver.kin.update_measured_state(actual)
             for side, offset in (('right',0),('left',8)):
                 solver.kin.set_gripper(side, float(seed[offset+7]))
-            pose = goal[0]+[goal[1][3]]+goal[1][:3]
+            # Goals use the URDF TCP. Express the same goal at the selected IK site.
+            orientation = multiply(goal[1], [1.,0.,0.,0.]) if solver.dora_v1_tool_frame else goal[1]
+            pose = goal[0]+[orientation[3]]+orientation[:3]
             solver.kin.set_target(arm, solver.np.asarray(pose))
             result = solver.kin.solve()
             if result is None or result.shape != (16,) or not solver.np.isfinite(result).all():

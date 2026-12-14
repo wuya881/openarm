@@ -3,11 +3,16 @@ from pathlib import Path
 from official_webxr_assets import build_assets
 
 class OfficialAssetsTest(unittest.TestCase):
-    def test_workbench_source_and_windows_mirror_match(self):
+    def test_workbench_bundle_inlines_transport_once(self):
         from official_webxr_assets import workbench_script
-        mirror=Path(__file__).resolve().parents[2]/'_analysis/real_vr_preview/workspace.mjs'
-        self.assertEqual(mirror.read_text(encoding='utf8'),workbench_script())
-        self.assertNotIn("./api/",workbench_script())
+        root = Path(__file__).resolve().parent
+        source = (root / 'official_workspace.mjs').read_text(encoding='utf8')
+        transport = (root / 'workspace_transport.mjs').read_text(encoding='utf8')
+        bundle = workbench_script()
+        self.assertEqual(bundle.count(transport), 1)
+        self.assertIn(source.split("from '/workspace_transport.mjs';", 1)[1], bundle)
+        self.assertNotIn("from '/workspace_transport.mjs'", bundle)
+        self.assertNotIn("./api/", bundle)
     def test_official_transport_has_challenge_and_reference_visibility_extensions(self):
         root=Path(__file__).resolve().parents[2]/'downloads/openarm-webxr-src/nodes/dora-openarm-webxr/src/dora_openarm_webxr/static'
         assets=build_assets(root)
@@ -21,11 +26,16 @@ class OfficialAssetsTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):replace_once('changed source','expected','replacement')
 class OfficialRealModuleTest(unittest.TestCase):
     def test_official_start_reuses_frame_handler_and_defers_offer_until_called(self):
-        from official_webxr_assets import official_real_connection, official_real_module
+        from official_webxr_assets import official_real_camera_panel, official_real_connection, official_real_module
         root = Path(__file__).resolve().parents[2]/'downloads/openarm-webxr-src/nodes/dora-openarm-webxr/src/dora_openarm_webxr/static'
         ar = official_real_module((root/'ar.js').read_text(encoding='utf8'))
         connection = official_real_connection((root/'connection.js').read_text(encoding='utf8'))
-        self.assertIn('export async function startRealXR(session)', ar)
+        panel = official_real_camera_panel((root/'panel.js').read_text(encoding='utf8'))
+        self.assertIn('export async function startRealXR(session, cameraSource = null)', ar)
+        self.assertIn('space_id: workbenchSpace, visibility: session.visibilityState', ar)
+        self.assertIn('localSpace.addEventListener("reset"', ar)
+        self.assertIn('createCameraPanel(cameraView, null, cameraSource())', ar)
+        self.assertIn('source ?? (track ? createVideoSource(track) : null)', panel)
         self.assertNotIn('official_robot_model', ar)
         self.assertNotIn('posePanel', ar)
         self.assertIn('cameraPanel.render(session, panelSpace, frame)', ar)

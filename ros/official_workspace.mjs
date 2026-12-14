@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import URDFLoader from '/real-preview/vendor/urdf/URDFLoader.js';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {robotPlacement} from '/real-preview/preview-core.mjs';
+import {createXrCameraPanelSource} from '/real-preview/wrist-xr-camera.mjs';
 import {WorkspaceLink,frameMessage} from '/workspace_transport.mjs';
 
 const el=id=>document.getElementById(id),view=el('view');
@@ -86,12 +87,13 @@ async function refreshFeedback(){
     const waiting=startup?'启动预设 · 等待实机反馈':'启动预设未读取';
     el('mode').textContent=measured?'保留最后实测姿态':waiting;
     if(!enabled){indicator.textContent='未启用';return;}
-    interval=200;
+    interval=250;
     const age=sample?.age_ms+performance.now()-start;
-    const sourceLabel={'ros-joint-states':'ROS','can-v1':'CAN'}[sample?.source];
+    const sourceLabel={'ros-joint-states':'ROS','can-v1':'CAN','dora-real-v1':'Dora 实机'}[sample?.source];
     if(sourceLabel&&age>=0&&age<500&&
       completePose(sample.positions)){
       measured={...measured,...sample.positions};
+      if(sample.source==='dora-real-v1')interval=70;
       el('mode').textContent='实机反馈在线';
       indicator.textContent=`${sourceLabel} · ${Math.round(age)} ms`;
     }else{
@@ -137,6 +139,7 @@ async function enterSimulation(){
     current.addEventListener('end',()=>{
       if(session!==current)return;
       session=null;link.close();banner.visible=false;grid.visible=true;orbit.enabled=true;
+      delete document.body.dataset.xrActive;
       xrRobotFrame.position.set(0,0,0);xrRobotFrame.quaternion.copy(basis);
       renderer.setClearColor(0xf1f5f0,1);camera.position.set(1.35,.8,1.4);orbit.target.set(0,.18,0);orbit.update();
       lastFrame=null;
@@ -144,6 +147,7 @@ async function enterSimulation(){
     },{once:true});
     await renderer.xr.setSession(current);
     if(session!==current)throw Error('已取消进入');
+    document.body.dataset.xrActive='1';
     renderer.setClearColor(0,0);grid.visible=false;orbit.enabled=false;banner.visible=true;place=true;
     renderer.xr.getReferenceSpace().addEventListener('reset',()=>{spaceID=crypto.randomUUID();place=true;});
     notice('正在连接官方 WebRTC 数据通道…');
@@ -160,12 +164,14 @@ el('real').addEventListener('click',async()=>{
   try{
     const current=await navigator.xr.requestSession('immersive-ar');
     realSession=current;
+    document.body.dataset.xrActive='1';
     current.addEventListener('end',()=>{
       if(realSession===current)realSession=null;
+      delete document.body.dataset.xrActive;
       notice('已退出实机 VR 会话。');
     },{once:true});
     notice('正在连接官方 Dora 实机控制…');
-    await realClient(current);
+    await realClient(current,createXrCameraPanelSource);
     if(realSession===current)notice('官方 Dora 实机控制已连接。');
   }catch(error){
     await realSession?.end();

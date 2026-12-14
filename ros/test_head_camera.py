@@ -80,6 +80,31 @@ class CameraRoutesTests(unittest.TestCase):
         self.assertEqual(self.handler.send_error.call_args[0][0], 503)
         self.assertEqual(self.handler.wfile.getvalue(), b'')
 
+    def test_each_xr_camera_rejects_its_own_stale_frame_while_desktop_keeps_it(self):
+        from head_camera import CameraPreview
+        for route in self.handler.server.cameras:
+            with self.subTest(route=route):
+                preview = CameraPreview('/dev/test')
+                preview.frame = route.encode()
+                preview.received = 10
+                self.handler.server.cameras[route] = preview
+                self.handler.path = route + '?xr=1'
+                self.handler.wfile = BytesIO()
+                self.handler.send_error.reset_mock()
+                with patch('head_camera.time.monotonic', return_value=10.25):
+                    self.handler.do_GET()
+                self.handler.send_error.assert_not_called()
+                self.assertEqual(self.handler.wfile.getvalue(), preview.frame)
+                self.handler.wfile = BytesIO()
+                with patch('head_camera.time.monotonic', return_value=10.6):
+                    self.handler.do_GET()
+                    self.handler.send_error.assert_called_once()
+                    self.assertEqual(self.handler.send_error.call_args[0][0], 503)
+                    self.assertEqual(self.handler.wfile.getvalue(), b'')
+                    self.handler.path = route + '?t=123'
+                    self.handler.do_GET()
+                self.assertEqual(self.handler.wfile.getvalue(), preview.frame)
+
 
 if __name__ == '__main__':
     unittest.main()

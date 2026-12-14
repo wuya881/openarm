@@ -5,7 +5,11 @@ $destination = Join-Path $projectRoot 'public/downloads/openarm-web-ros.zip'
 $fileNames = @(
     'coordinator.py', 'coordinator_core.py', 'jog_core.py', 'servo_jog.py',
     'official_ik.py', 'ik_process.py', 'collision_speed.py', 'servo_config.py', 'launch-servo.py', 'HEAD_CAMERA_DEPLOY.md',
-    'probe_official_v1.py',
+    'probe_official_v1.py', 'wrist_alignment_probe.py', 'dora_v1_real.py', 'dora_v1_motion.py', 'dora_live_feedback.py',
+    'dora_capture_driver.py', 'fruit_capture.py', 'capture_quality.py', 'openarm_capture_dataset.py', 'convert_fruit_dataset.py',
+    'voice_commands.py', 'capture_export.py',
+    'training/__init__.py', 'training/tasks.py', 'training/convert.py',
+    'training/train_act.py', 'training/evaluate.py', 'training/README.md',
     'webxr_simulation.py', 'simulation_v1.urdf', 'official_workspace.mjs', 'workspace_transport.mjs', 'SIMULATION_DEPLOY.md',
     'official_position.py', 'position_process.py', 'position_worker.py', 'vr_official.py', 'OFFICIAL_IK_DEPLOY.md',
     'start-coordinator.sh', 'start-servo.sh', 'install-ik.sh',
@@ -32,6 +36,9 @@ $workbenchFiles = @{
     'index.html' = Join-Path $sourceRoot 'workbench/index.html'
     'workspace.css' = Join-Path $sourceRoot 'workbench/workspace.css'
     'preview-core.mjs' = Join-Path $sourceRoot 'workbench/preview-core.mjs'
+    'fruit-capture.mjs' = Join-Path $sourceRoot 'workbench/fruit-capture.mjs'
+    'voice-commands.mjs' = Join-Path $sourceRoot 'workbench/voice-commands.mjs'
+    'wrist-xr-camera.mjs' = Join-Path $sourceRoot 'workbench/wrist-xr-camera.mjs'
     'workspace.mjs' = Join-Path $sourceRoot 'official_workspace.mjs'
     'robot.urdf' = Join-Path $sourceRoot 'simulation_v1.urdf'
     'vendor/three.module.js' = Join-Path $thirdParty 'three/build/three.module.js'
@@ -49,11 +56,16 @@ foreach ($asset in (Get-ChildItem -LiteralPath $modelRoot -File -Recurse)) {
     $relative = $asset.FullName.Substring($modelRoot.Length + 1).Replace('\', '/')
     $workbenchFiles["robot-assets/$relative"] = $asset.FullName
 }
+foreach ($name in $fileNames) {
+    if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot $name) -PathType Leaf)) { throw "Missing package source: $name" }
+}
 foreach ($path in $workbenchFiles.Values) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing workbench asset: $path" }
 }
 Add-Type -AssemblyName System.IO.Compression
-$stream = [System.IO.File]::Open($destination, [System.IO.FileMode]::Create)
+$temporary = "$destination.$([guid]::NewGuid()).partial"
+try {
+$stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew)
 $archive = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($name in $fileNames) {
@@ -73,6 +85,16 @@ try {
 } finally {
     $archive.Dispose()
     $stream.Dispose()
+}
+if ([System.IO.File]::Exists($destination)) {
+    [System.IO.File]::Replace($temporary, $destination, [System.Management.Automation.Language.NullString]::Value)
+} else {
+    [System.IO.File]::Move($temporary, $destination)
+}
+} finally {
+    if (Test-Path -LiteralPath $temporary -PathType Leaf) {
+        Remove-Item -LiteralPath $temporary
+    }
 }
 $file = Get-Item -LiteralPath $destination
 [pscustomobject]@{ Path = $file.FullName; Bytes = $file.Length; SHA256 = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash }

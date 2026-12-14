@@ -67,6 +67,7 @@ def formats(device):
 
 
 def pick_camera(label, mode):
+    input('请先拔下{}的 USB 线，其他相机可以保留。准备好后按回车：'.format(label))
     before = capture_paths()
     input('请插入{}，等系统识别后按回车：'.format(label))
     deadline = time.monotonic() + 5
@@ -88,11 +89,15 @@ def pick_camera(label, mode):
 
 def test_streams(paths):
     logs = Path(tempfile.mkdtemp(prefix='openarm-cameras-'))
-    print('正在同时测试三路取流，约 20 秒。日志：{}'.format(logs), flush=True)
+    print('正在测试本次选中的 {} 路相机，约 20 秒。日志：{}'.format(len(paths), logs), flush=True)
     processes = []
     try:
-        for index, (device, (label, _, mode, delay)) in enumerate(zip(paths, CAMERAS)):
-            time.sleep(delay)
+        for index, (label, variable, mode, delay) in enumerate(CAMERAS):
+            if variable not in paths:
+                continue
+            if processes:
+                time.sleep(delay)
+            device = paths[variable]
             log = logs / '{}.log'.format(index + 1)
             args = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-nostats',
                     '-f', 'v4l2', *mode.input_args(device), '-t', '15',
@@ -130,31 +135,56 @@ def test_streams(paths):
 
 
 def configure(config):
-    input('请停止工作台，拔掉三台摄像头的 USB 线，其他设备可保留。准备好后回车：')
-    paths = [pick_camera(label, mode) for label, _, mode, _ in CAMERAS]
+    input('请先停止工作台。接下来按右腕、左腕、RealSense 的顺序配置，每路都可以跳过。准备好后回车：')
+    paths = {}
+    for label, variable, mode, _ in CAMERAS:
+        while True:
+            choice = input('{}：按回车配置，输入 s 跳过：'.format(label)).strip().lower()
+            if choice in ('', 's'):
+                break
+            print('请输入 s 跳过，或直接按回车配置。')
+        if choice == 's':
+            print('已跳过{}。'.format(label))
+            continue
+        paths[variable] = pick_camera(label, mode)
+
+    if not paths:
+        print('全部跳过，原相机配置已保留。')
+        return 0
     if not test_streams(paths):
-        print('三路测试未通过，原相机配置已保留。')
+        print('本次取流测试未通过，原相机配置已保留。')
         return 1
 
     config.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
     if config.exists():
+        fields = {key + suffix for key in paths for suffix in ('', '_FORMAT', '_SIZE', '_FPS')}
+        for line in config.read_text(encoding='utf-8').splitlines():
+            assignment = re.match(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=', line)
+            if not assignment or assignment[1] not in fields:
+                lines.append(line)
         backup = config.with_name('cameras.env.before-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
         shutil.copy2(config, backup)
         print('原相机配置备份：{}'.format(backup))
+    for _, variable, mode, _ in CAMERAS:
+        if variable not in paths:
+            continue
+        lines.extend([
+            'export {}={}'.format(variable, shlex.quote(str(paths[variable]))),
+            'export {}_FORMAT={}'.format(variable, mode.input_format),
+            'export {}_SIZE={}'.format(variable, mode.size),
+            'export {}_FPS={}'.format(variable, mode.fps or "''"),
+        ])
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=str(config.parent),
                                      prefix='cameras.env.', delete=False) as file:
         temp = Path(file.name)
-        for device, (_, variable, mode, _) in zip(paths, CAMERAS):
-            file.write('export {}={}\n'.format(variable, shlex.quote(str(device))))
-            file.write('export {}_FORMAT={}\nexport {}_SIZE={}\n'.format(
-                variable, mode.input_format, variable, mode.size))
-            file.write('export {}_FPS={}\n'.format(variable, mode.fps or "''"))
+        file.write('\n'.join(lines) + '\n')
     try:
         temp.replace(config)
     finally:
         if temp.exists():
             temp.unlink()
-    print('三路测试通过，已保存：{}'.format(config))
+    print('本次 {} 路测试通过，已保存：{}'.format(len(paths), config))
     return 0
 
 

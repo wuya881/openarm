@@ -86,6 +86,7 @@ def build_calculation_model(xml, destination, dora_v1_tool_frame=False):
 
 
 class OfficialIK:
+    dora_v1_tool_frame = False
     period = .02
     max_joint_speed = .3
 
@@ -97,7 +98,8 @@ class OfficialIK:
         self.np = np; self.arm = arm; self.active = False; self.warmed = False; self.signature = model_signature(xml)
         self.names = joint_names(arm)[:7]; self.offset = 0 if arm == 'right' else 8
         with tempfile.TemporaryDirectory(prefix='openarm-web-ik-') as folder:
-            path = Path(folder) / 'model.xml'; robot = build_calculation_model(xml, path)
+            path = Path(folder) / 'model.xml'
+            robot = build_calculation_model(xml, path, self.dora_v1_tool_frame)
             setup = ArmSetup.from_args(str(path), 'bimanual', 'right_ee_control_point', 'site',
                                        'left_ee_control_point', 'site', keyframe=None, origin_frame='world')
         setup.sides = [arm]

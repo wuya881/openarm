@@ -27,6 +27,7 @@ class CameraPreview:
         self.framerate = framerate
         self.frame = None
         self.received = 0
+        self.received_ns = 0
         self.lock = threading.Lock()
         self.process = None
 
@@ -56,10 +57,17 @@ class CameraPreview:
                 with self.lock:
                     self.frame = frames[-1]
                     self.received = time.monotonic()
+                    self.received_ns = time.time_ns()
 
-    def latest(self):
+    def sample(self, max_age=2):
         with self.lock:
-            if self.frame and time.monotonic() - self.received < 2:
+            if self.frame and time.monotonic() - self.received < max_age:
+                return self.received_ns, self.frame
+        return None
+
+    def latest(self, max_age=2):
+        with self.lock:
+            if self.frame and time.monotonic() - self.received < max_age:
                 return self.frame
         return None
 

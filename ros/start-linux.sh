@@ -10,7 +10,7 @@ Usage:
   bash start-linux.sh real
 
 start runs the workbench and simulation. real explicitly starts official Dora hardware control.
-check-real locates the installed Dora IK entry point without starting hardware or syncing dependencies.
+check-real checks the installed WebXR node, 1.0 IK, stationary handover and derived graph offline.
 OPENARM_DORA_DIR selects the installed Dora checkout (default: ~/dora-openarm-data-collection).
 OPENARM_DORA_CONFIG selects the startup preset read by the workbench and simulation.
 OPENARM_OFFICIAL_PORT selects the real backend port (real mode currently requires 8443).
@@ -77,18 +77,24 @@ case "$mode" in
 from pathlib import Path
 import sys
 sys.path.insert(0, sys.argv[1])
+from dora_openarm_dataset_recorder.main import DatasetWriter, EpisodeWriter
 from websockets import connect
 from dora_openarm_webxr import main as webxr
 from dora_start_pose import load_start_pose
-from official_webxr_assets import build_assets, official_real_module, official_real_connection
+from official_webxr_assets import build_assets, official_real_camera_panel, official_real_module, official_real_connection
 
 root = Path(sys.argv[1])
-if not (root / 'workbench/index.html').is_file():
+required = ('workbench/index.html', 'workbench/wrist-xr-camera.mjs', 'workbench/fruit-capture.mjs',
+            'workbench/voice-commands.mjs', 'voice_commands.py', 'openarm_capture_dataset.py',
+            'capture_export.py', 'training/tasks.py', 'training/convert.py', 'training/train_act.py',
+            'training/evaluate.py')
+if not all((root / name).is_file() for name in required):
     raise SystemExit('Extract the complete OpenArm deployment ZIP.')
 static = Path(webxr.__file__).parent / 'static'
 build_assets(static)
 official_real_module((static / 'ar.js').read_text(encoding='utf-8'))
 official_real_connection((static / 'connection.js').read_text(encoding='utf-8'))
+official_real_camera_panel((static / 'panel.js').read_text(encoding='utf-8'))
 load_start_pose()
 print('OPENARM_LINUX_CHECK_OK')
 PY
@@ -105,7 +111,9 @@ PY
     if ! ik=$(uv run --no-sync which dora-openarm-ik) || [[ ! -x "$ik" ]]; then
       fail 'Cannot locate dora-openarm-ik in the existing uv environment. Compare with the previously working startup environment. No hardware was started.'
     fi
-    printf 'IK executable: %s\nOPENARM_REAL_CHECK_OK\n' "$ik"
+    printf 'IK executable: %s\n' "$ik"
+    "$python" "$base/dora_v1_real.py" check
+    printf 'OPENARM_REAL_CHECK_OK\n'
     ;;
   start)
     camera_config="$HOME/.config/openarm/cameras.env"
@@ -151,7 +159,8 @@ PY
     require_free_port 8000
     # Official Dora starts the motors and moves to its configured startup pose.
     source .venv/bin/activate
+    "$python" "$base/dora_v1_real.py" prepare
     exec env -u PORT LEADER=webxr ROBOT=pedestal HOST=127.0.0.1 ICE_SERVERS='[]' \
-      scripts/dora-envsubst run dataflow.yaml --uv
+      scripts/dora-envsubst run .workbench-v1.yaml --uv
     ;;
 esac

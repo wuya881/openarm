@@ -13,7 +13,14 @@
 <div class="columns">
 <section class="card model-card"><div class="model-head"><span id="model-title">OpenArm 1.0 · 实机模型</span><span class="badge" id="mode">等待实机反馈</span></div><div id="view"></div><div class="model-foot"><div class="legend"><span><i></i>实机关节反馈</span></div><span id="mesh-state">载入 1.0 模型…</span></div></section>
 <aside class="side">
-<section class="card panel"><h2>控制会话</h2><div class="buttons"><button class="primary" id="enter" disabled>进入 VR 仿真</button><button id="real" disabled>进入实机跟随</button></div><p class="note" id="real-state">正在检查官方 Dora 实机入口…</p><p class="note">实机跟随直接进入官方 Dora 控制会话。退出头显后回到工作台。</p><p class="note">仿真只更新头显内的虚拟机械臂。松开双手约半秒后，握持对应手柄移动；松手保持。B 停止，松手后 X 恢复。</p><p class="note">虚拟夹爪初始闭合。第一次扣一下对应前扳机再松开，夹爪就会张开。之后扣下闭合，松开张开。</p><pre id="status" aria-live="polite">正在连接仿真服务…</pre></section>
+<section class="card panel"><h2>控制会话</h2><div class="buttons"><button class="primary" id="enter" disabled>进入 VR 仿真</button><button id="real" disabled>进入实机跟随</button></div>
+  <div class="voice-control" aria-labelledby="voice-title">
+    <h3 id="voice-title">语音指令</h3>
+    <button id="voice-hold" type="button" aria-describedby="voice-hint" disabled>按住说话</button>
+    <p id="voice-hint" class="note">按住说「倒水」或「开始分拣」，说完松开。</p>
+    <p id="voice-status" role="status">正在检查语音服务…</p>
+  </div>
+  <p class="note" id="real-state">正在检查官方 Dora 实机入口…</p><p class="note">实机跟随直接进入官方 Dora 控制会话。退出头显后回到工作台。</p><p class="note">仿真只更新头显内的虚拟机械臂。松开双手约半秒后，握持对应手柄移动；松手保持。B 停止，松手后 X 恢复。</p><p class="note">虚拟夹爪初始闭合。第一次扣一下对应前扳机再松开，夹爪就会张开。之后扣下闭合，松开张开。</p><pre id="status" aria-live="polite">正在连接仿真服务…</pre></section>
 <section class="card panel"><h2>运行状态</h2><div class="row"><span>实机关节反馈</span><span class="value" id="joint-feedback">正在检查</span></div><div class="row"><span>工作台左手柄</span><span class="value" id="left-state">—</span></div><div class="row"><span>工作台右手柄</span><span class="value" id="right-state">—</span></div><div class="row"><span>仿真平移上限</span><span class="value">150 mm/s</span></div><div class="row"><span>仿真旋转上限</span><span class="value">1.2 rad/s</span></div><div class="row"><span>仿真握持范围</span><span class="value">300 mm / 135°</span></div></section>
 </aside></div>
 <section class="camera-section">
@@ -36,9 +43,61 @@
     </div>
   </div>
 </section>
-<section class="card bottom"><div><div class="task-label">采集任务 / FRUIT SORTING</div><div class="task-name">水果识别与分类放置</div></div><div class="progress">遥操作接通 → 相机与示教 → 模型训练 → 自动分拣</div></section>
+<section class="card panel capture-panel" aria-labelledby="capture-title">
+  <h2 id="capture-title">示教采集</h2>
+  <div class="capture-controls">
+    <label for="capture-task">任务</label>
+    <select id="capture-task" aria-describedby="capture-hint">
+      <option value="sort_items">物品分拣</option>
+      <option value="pour_water">倒水递杯</option>
+      <option value="basket_place">道具入篮</option>
+    </select>
+    <label for="capture-fruit" id="capture-fruit-label">道具</label>
+    <select id="capture-fruit" disabled><option value="banana">香蕉</option><option value="grapes">葡萄</option><option value="hamburger">汉堡</option></select>
+    <button id="capture-start" class="primary" disabled>开始录制</button>
+    <button id="capture-success" class="primary" hidden disabled>成功保存</button>
+    <button id="capture-failure" hidden disabled>失败保存</button>
+    <button id="capture-cancel" hidden disabled>取消本轮</button>
+  </div>
+  <p id="capture-hint" class="note">每轮放一个道具，抓起后放进对应的料盒。</p>
+  <p class="capture-state" id="capture-state" role="status">正在检查采集连接…</p>
+  <p class="note" id="capture-count" hidden></p>
+  <div class="capture-last" id="capture-last" hidden>
+    <span id="capture-result"></span><button id="capture-replay" aria-expanded="false" aria-controls="capture-review" hidden>回放最近一轮</button>
+  </div>
+  <div class="capture-quality" id="capture-quality" hidden>
+    <p id="capture-quality-status" role="status"></p>
+    <ul id="capture-quality-issues" hidden></ul>
+  </div>
+  <details class="capture-directory" id="capture-directory">
+    <summary>查看录制与导出训练批次</summary>
+    <p id="capture-directory-status" role="status"></p>
+    <div id="capture-batches"></div>
+    <div id="capture-directory-paths" hidden>
+      <p>回放数据 <code id="capture-raw-path"></code> <button id="capture-copy-raw" type="button" aria-label="复制回放数据路径">复制路径</button></p>
+      <p>官方训练数据 <code id="capture-dataset-path"></code> <button id="capture-copy-dataset" type="button" aria-label="复制官方训练数据路径">复制路径</button></p>
+    </div>
+    <ul id="capture-directory-episodes"></ul>
+  </details>
+  <div class="capture-review" id="capture-review" hidden>
+    <p class="note" id="capture-review-title"></p>
+    <div class="capture-views">
+      <figure><img id="capture-overhead" alt="示教俯视画面"><figcaption id="capture-overhead-label">俯视</figcaption></figure>
+      <figure><img id="capture-wrist" alt="示教右腕画面"><figcaption id="capture-wrist-label">右腕</figcaption></figure>
+    </div>
+    <div class="capture-controls">
+      <button id="capture-play" type="button">播放</button>
+      <button id="capture-close-replay" type="button">关闭回放</button>
+      <input id="capture-timeline" type="range" min="0" value="0" aria-label="回放进度">
+      <output id="capture-time" for="capture-timeline"></output>
+    </div>
+    <pre id="capture-positions"></pre>
+  </div>
+</section>
 </main>
 <script type="module" src="./workspace.mjs"></script>
+<script type="module" src="./fruit-capture.mjs"></script>
+<script type="module" src="./voice-commands.mjs"></script>
 <script>
 const previewInterval = 1000 / 15;
 document.querySelectorAll('[data-camera]').forEach(card => {
@@ -48,7 +107,7 @@ document.querySelectorAll('[data-camera]').forEach(card => {
   let requestedAt = 0;
 
   function refresh() {
-    if (document.hidden) {
+    if (document.hidden || document.body.dataset.xrActive) {
       setTimeout(refresh, 400);
       return;
     }

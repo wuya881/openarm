@@ -1,0 +1,51 @@
+"""Check a local ACT checkpoint against held-out demonstrations, offline."""
+import argparse
+import json
+from pathlib import Path
+
+from .train_act import dataset_details
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('dataset', type=Path)
+    parser.add_argument('checkpoint', type=Path, help='Path to pretrained_model')
+    args = parser.parse_args()
+    task, train, validation = dataset_details(args.dataset)
+    config = json.loads((args.checkpoint / 'train_config.json').read_text(encoding='utf-8'))
+    if not validation:
+        parser.error('No validation episodes. Convert more successful demonstrations.')
+    if (config['dataset']['repo_id'] != 'local/openarm-' + task or
+            config['dataset']['episodes'] != train):
+        parser.error('Checkpoint task or training split differs from this dataset.')
+
+    import torch
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    from lerobot.policies.act.modeling_act import ACTPolicy
+    from lerobot.policies.factory import make_pre_post_processors
+
+    data = LeRobotDataset(config['dataset']['repo_id'], root=args.dataset, video_backend='pyav')
+    policy = ACTPolicy.from_pretrained(args.checkpoint, local_files_only=True)
+    policy.eval()
+    preprocess, postprocess = make_pre_post_processors(policy.config, str(args.checkpoint))
+    errors = []
+    with torch.inference_mode():
+        for index in validation:
+            episode = data.meta.episodes[index]
+            policy.reset()
+            for frame in range(episode['dataset_from_index'], episode['dataset_to_index']):
+                row = data[frame]
+                obs = {key: row[key] for key in policy.config.input_features}
+                prediction = postprocess(policy.select_action(preprocess(obs))).cpu().reshape(-1)
+                if prediction.shape != (8,) or not torch.isfinite(prediction).all():
+                    raise ValueError('Expected eight finite action values')
+                errors.append((prediction - row['action'].cpu()).abs())
+    if not errors:
+        raise ValueError('No validation frames')
+    mae = torch.stack(errors).mean(dim=0)
+    print(json.dumps({'task': task, 'episodes': len(validation), 'frames': len(errors),
+                      'arm_mae_rad': mae[:7].mean().item(), 'gripper_mae_rad': mae[7].item()}))
+
+
+if __name__ == '__main__':
+    main()

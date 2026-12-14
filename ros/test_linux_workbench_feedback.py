@@ -1,11 +1,64 @@
 from types import SimpleNamespace
+from pathlib import Path
+import io
+import json
+import tempfile
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
-from linux_workbench import CanFeedback, JointFeedback, official_dora_page
+from linux_workbench import CanFeedback, JointFeedback, WorkbenchHandler, official_dora_page
 
 
 class JointFeedbackTest(unittest.TestCase):
+    def test_capture_directory_uses_the_workbench_capture_store(self):
+        handler = WorkbenchHandler.__new__(WorkbenchHandler)
+        directory = {'raw_path': '/data/raw', 'dataset_path': '/data/openarm_dataset', 'episodes': []}
+        handler.server = SimpleNamespace(capture=SimpleNamespace(directory=lambda: directory))
+        handler.path = '/fruit-capture/directory'
+        handler.permitted = lambda: True
+        handler.send_json = Mock()
+        handler.send_error = Mock()
+        handler.do_GET()
+        handler.send_json.assert_called_once_with(200, directory)
+        handler.send_error.assert_not_called()
+
+    def test_dora_measured_pose_updates_home_before_xr_and_expires(self):
+        from dora_live_feedback import FeedbackWriter, read_feedback
+        from coordinator_core import joint_names
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'dora-feedback.json'
+            writer = FeedbackWriter(path)
+            def state(side, value, stamp):
+                writer.receive(side, {'qpos': [value] * 7 + [-.5236],
+                                      'bus':{'carrier':True}, 'motor_status':['ENABLED']*8},
+                               {'observation_timestamp':round(stamp*1e9)}, now=stamp)
+            state('left', .2, 100.)
+            self.assertIsNone(read_feedback(path, now=100.))
+            state('right', -.3, 100.01)
+            sample = read_feedback(path, now=100.02)
+            self.assertEqual(sample['source'], 'dora-real-v1')
+            self.assertAlmostEqual(sample['age_ms'], 20.)
+            self.assertEqual(sample['positions'][joint_names('left')[4]], .2)
+            self.assertEqual(sample['positions'][joint_names('right')[4]], -.3)
+            self.assertAlmostEqual(sample['positions'][joint_names('left')[7]], .022)
+            state('left', .5, 100.1)
+            state('right', -.4, 100.11)
+            sample = read_feedback(path, now=100.12)
+            self.assertEqual(sample['positions'][joint_names('left')[4]], .5)
+            handler = WorkbenchHandler.__new__(WorkbenchHandler)
+            handler.server = SimpleNamespace(official_entry=True, start_pose={})
+            handler.path = '/openarm-feedback'
+            handler.permitted = lambda: True
+            handler.headers_for = Mock()
+            handler.wfile = io.BytesIO()
+            with patch('linux_workbench.read_feedback', return_value=sample):
+                handler.do_GET()
+            self.assertEqual(json.loads(handler.wfile.getvalue()),
+                             {'enabled':True, 'sample':sample, 'startup':{}})
+            self.assertIsNone(read_feedback(path, now=100.70))
+            writer.clear()
+            self.assertIsNone(read_feedback(path, now=100.12))
+
     def test_can_model_preserves_each_wrist_direction_and_expires(self):
         feedback = CanFeedback()
         for side, position in (('left', 0.2), ('right', -0.3)):
@@ -20,16 +73,16 @@ class JointFeedbackTest(unittest.TestCase):
         self.assertIsNone(feedback.snapshot(now=100.5))
 
     @patch('linux_workbench.http.client.HTTPSConnection')
-    def test_entry_accepts_official_page_but_rejects_project_adapter(self, connection):
+    def test_entry_requires_the_workbench_real_v1_backend(self, connection):
         client = connection.return_value
-        client.getresponse.return_value = Mock(status=200)
+        client.getresponse.return_value = Mock(status=404)
         self.assertFalse(official_dora_page('127.0.0.1'))
         client.request.assert_called_once_with('GET', '/openarm-info')
         client.request.reset_mock()
-        page = b'<title>OpenArm VR teleoperation</title><button id="start">Start</button>'
-        client.getresponse.side_effect = [Mock(status=404), Mock(status=200, **{'read.return_value': page})]
+        client.getresponse.return_value = Mock(status=200, **{'read.return_value':b'{"mode":"simulation","actuators":false}'})
+        self.assertFalse(official_dora_page('127.0.0.1'))
+        client.getresponse.return_value = Mock(status=200, **{'read.return_value':b'{"mode":"dora-real-v1","protocol":1,"actuators":true}'})
         self.assertTrue(official_dora_page('127.0.0.1'))
-        self.assertEqual(client.request.call_args_list, [call('GET', '/openarm-info'), call('GET', '/')])
 
     def test_model_sample_is_named_complete_and_expires(self):
         feedback = JointFeedback()
