@@ -29,6 +29,11 @@ task.onchange = () => {
 let status, busy = false, polling = false, revision = 0, notice = '';
 let qualityId;
 let lastEpisodeId, directoryRevision = 0;
+const stages = ['抓杯', '倒水', '放回', '递杯'];
+element('stage').onclick = () => {
+  const active = status?.active;
+  if (active) update('stage', {id: active.id, stage: stages[Object.keys(active.stages || {}).length]});
+};
 let replayEpisode, replayLoad, frames = [], firstTimestamp, playback, frameRevision = 0, imageUrls = [];
 const views = [
   {camera: 'overhead', name: 'overhead', label: '俯视'},
@@ -60,6 +65,10 @@ function render() {
   state.dataset.recording = String(!!active);
   const count = element('count');
   count.hidden = !active;
+  const stage = stages[Object.keys(active?.stages || {}).length];
+  element('stage').hidden = !active?.samples || active.task !== 'pour_water' || !stage;
+  element('stage').disabled = busy;
+  if (stage) element('stage').textContent = '标记阶段 · ' + stage;
   if (active) count.textContent = `${episodeLabel(active)} · ${active.samples} 个样本`;
   element('last').hidden = !last;
   if (last) {
@@ -117,10 +126,30 @@ async function request(path, options) {
   return response;
 }
 
+function showStats(episodes, report) {
+  const groups = task.value === 'pour_water' ? [null] : ['banana', 'grapes', 'hamburger'];
+  for (const episode of episodes) if (!groups.includes(episode.fruit)) groups.push(episode.fruit);
+  element('stats').replaceChildren(...groups.map(prop => {
+    const rows = episodes.filter(item => item.fruit === prop);
+    const passed = rows.filter(item => report?.results[item.id]?.status === 'pass').length;
+    const success = rows.filter(item => item.outcome === 'success').length;
+    const ratio = rows.length ? Math.round(success * 100 / rows.length) + '%' : '—';
+    const cell = document.createElement('div');
+    const heading = document.createElement('strong');
+    heading.textContent = props[prop] || prop || '倒水递杯';
+    cell.append(heading, '成功 ' + success + '/' + rows.length + ' · ' + ratio + (report ? ' · 合格 ' + passed : ''));
+    return cell;
+  }));
+}
+
 async function loadDirectory() {
   const summary = element('directory-status');
   const list = element('directory-episodes');
   const requestId = ++directoryRevision;
+  element('stats').replaceChildren();
+  element('audit').disabled = true;
+  element('merged').hidden = true;
+  element('audit-result').textContent = '';
   element('directory-paths').hidden = true;
   element('batches').replaceChildren();
   list.replaceChildren();
@@ -129,6 +158,30 @@ async function loadDirectory() {
     const data = await (await request('directory?task=' + task.value)).json();
     if (requestId !== directoryRevision || !directory.open) return;
     showBatches(data.episodes);
+    showStats(data.episodes);
+    const audit = element('audit');
+    const result = element('audit-result');
+    audit.disabled = !data.episodes.length;
+    audit.onclick = async () => {
+      audit.disabled = true;
+      element('merged').hidden = true;
+      result.textContent = '正在解码两路画面并核对关节数据…';
+      try {
+        const report = await (await request('audit?task=' + task.value)).json();
+        if (requestId !== directoryRevision) return;
+        showStats(data.episodes, report);
+        result.textContent = '可训练 ' + report.eligible + ' 轮。合并下载时会重新检查全部批次。';
+        for (const item of list.children) {
+          item.lastElementChild.textContent = ' · ' + (report.results[item.dataset.id]?.reason || '未检查');
+        }
+        element('merged').href = prefix + 'merged.zip?task=' + task.value;
+        element('merged').hidden = !report.eligible;
+      } catch (error) {
+        if (requestId === directoryRevision) result.textContent = error.message;
+      } finally {
+        if (requestId === directoryRevision) audit.disabled = false;
+      }
+    };
     for (const kind of ['raw', 'dataset']) {
       const path = data[kind + '_path'];
       element(kind + '-path').textContent = path;
@@ -157,6 +210,14 @@ async function loadDirectory() {
         button.onclick = () => openReplay(episode, 0, true);
         item.append(' ', button);
       }
+      item.dataset.id = episode.id;
+      for (const [label, frame] of Object.entries(episode.stages || {})) {
+        const jump = document.createElement('button');
+        jump.textContent = label;
+        jump.onclick = () => openReplay(episode, frame, true);
+        item.append(' ', jump);
+      }
+      item.append(document.createElement('span'));
       list.append(item);
     }
     summary.textContent = data.episodes.length ? '' : '还没有保存的录制';

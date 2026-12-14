@@ -8,7 +8,7 @@ $fileNames = @(
     'probe_official_v1.py', 'wrist_alignment_probe.py', 'dora_v1_real.py', 'dora_v1_motion.py', 'dora_live_feedback.py',
     'dora_capture_driver.py', 'fruit_capture.py', 'capture_quality.py', 'openarm_capture_dataset.py', 'convert_fruit_dataset.py',
     'voice_commands.py', 'capture_export.py',
-    'training/__init__.py', 'training/tasks.py', 'training/convert.py',
+    'training/__init__.py', 'training/tasks.py', 'training/convert.py', 'training/bundle.py',
     'training/train_act.py', 'training/evaluate.py', 'training/README.md',
     'webxr_simulation.py', 'simulation_v1.urdf', 'official_workspace.mjs', 'workspace_transport.mjs', 'SIMULATION_DEPLOY.md',
     'official_position.py', 'position_process.py', 'position_worker.py', 'vr_official.py', 'OFFICIAL_IK_DEPLOY.md',
@@ -37,6 +37,7 @@ $workbenchFiles = @{
     'workspace.css' = Join-Path $sourceRoot 'workbench/workspace.css'
     'preview-core.mjs' = Join-Path $sourceRoot 'workbench/preview-core.mjs'
     'fruit-capture.mjs' = Join-Path $sourceRoot 'workbench/fruit-capture.mjs'
+    'models.mjs' = Join-Path $sourceRoot 'workbench/models.mjs'
     'voice-commands.mjs' = Join-Path $sourceRoot 'workbench/voice-commands.mjs'
     'wrist-xr-camera.mjs' = Join-Path $sourceRoot 'workbench/wrist-xr-camera.mjs'
     'workspace.mjs' = Join-Path $sourceRoot 'official_workspace.mjs'

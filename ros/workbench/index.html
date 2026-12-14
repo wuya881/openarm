@@ -10,7 +10,12 @@
 <header class="top"><div class="brand">OpenArm<span>操作工作台 / 01</span></div><div class="live"><i class="dot"></i><span id="connection">正在读取实机</span></div></header>
 <main class="layout">
 <div class="heading"><div><p class="eyebrow">OPENARM 1.0 · QUEST</p><h1>双臂遥操作</h1></div><button class="stop" id="stop">退出工作台 VR</button></div>
-<div class="columns">
+<nav class="work-links" aria-label="工作台导航">
+  <a href="#teleop">遥操作</a><a href="#capture-title">示教采集</a><a href="#models-title">模型与验证</a>
+  <button id="health" type="button">检查设备与服务</button>
+</nav>
+<div id="health-result" hidden role="status"></div>
+<div class="columns" id="teleop">
 <section class="card model-card"><div class="model-head"><span id="model-title">OpenArm 1.0 · 实机模型</span><span class="badge" id="mode">等待实机反馈</span></div><div id="view"></div><div class="model-foot"><div class="legend"><span><i></i>实机关节反馈</span></div><span id="mesh-state">载入 1.0 模型…</span></div></section>
 <aside class="side">
 <section class="card panel"><h2>控制会话</h2><div class="buttons"><button class="primary" id="enter" disabled>进入 VR 仿真</button><button id="real" disabled>进入实机跟随</button></div>
@@ -19,6 +24,7 @@
     <button id="voice-hold" type="button" aria-describedby="voice-hint" disabled>按住说话</button>
     <p id="voice-hint" class="note">按住说「倒水」或「开始分拣」，说完松开。</p>
     <p id="voice-status" role="status">正在检查语音服务…</p>
+    <label class="note"><input type="checkbox" id="voice-speak"> 朗读匹配结果</label>
   </div>
   <p class="note" id="real-state">正在检查官方 Dora 实机入口…</p><p class="note">实机跟随直接进入官方 Dora 控制会话。退出头显后回到工作台。</p><p class="note">仿真只更新头显内的虚拟机械臂。松开双手约半秒后，握持对应手柄移动；松手保持。B 停止，松手后 X 恢复。</p><p class="note">虚拟夹爪初始闭合。第一次扣一下对应前扳机再松开，夹爪就会张开。之后扣下闭合，松开张开。</p><pre id="status" aria-live="polite">正在连接仿真服务…</pre></section>
 <section class="card panel"><h2>运行状态</h2><div class="row"><span>实机关节反馈</span><span class="value" id="joint-feedback">正在检查</span></div><div class="row"><span>工作台左手柄</span><span class="value" id="left-state">—</span></div><div class="row"><span>工作台右手柄</span><span class="value" id="right-state">—</span></div><div class="row"><span>仿真平移上限</span><span class="value">150 mm/s</span></div><div class="row"><span>仿真旋转上限</span><span class="value">1.2 rad/s</span></div><div class="row"><span>仿真握持范围</span><span class="value">300 mm / 135°</span></div></section>
@@ -62,6 +68,7 @@
   <p id="capture-hint" class="note">每轮放一个道具，抓起后放进对应的料盒。</p>
   <p class="capture-state" id="capture-state" role="status">正在检查采集连接…</p>
   <p class="note" id="capture-count" hidden></p>
+  <button id="capture-stage" hidden></button>
   <div class="capture-last" id="capture-last" hidden>
     <span id="capture-result"></span><button id="capture-replay" aria-expanded="false" aria-controls="capture-review" hidden>回放最近一轮</button>
   </div>
@@ -71,6 +78,13 @@
   </div>
   <details class="capture-directory" id="capture-directory">
     <summary>查看录制与导出训练批次</summary>
+    <div id="capture-stats" class="stats"></div>
+    <div class="capture-controls">
+      <button id="capture-audit" type="button">检查全部轮次</button>
+      <a id="capture-merged" hidden download>合并导出合格轮次</a>
+    </div>
+    <p class="note" id="capture-audit-result" role="status"></p>
+    <p class="note">以下为原始批次，包含失败和未通过质检的轮次。</p>
     <p id="capture-directory-status" role="status"></p>
     <div id="capture-batches"></div>
     <div id="capture-directory-paths" hidden>
@@ -94,7 +108,28 @@
     <pre id="capture-positions"></pre>
   </div>
 </section>
+<section class="card panel model-panel" aria-labelledby="models-title">
+  <div class="section-line"><h2 id="models-title">ACT 模型与验证</h2><span class="badge">离线 · 不控制实机</span></div>
+  <div class="capture-controls">
+    <label for="model-task">任务</label><select id="model-task"></select>
+    <label for="model-version">版本</label><select id="model-version"></select>
+    <button class="primary" id="model-select" disabled>设为匹配版本</button>
+    <input type="file" id="model-file" accept=".zip" hidden>
+    <button id="model-import">导入模型包</button>
+  </div>
+  <p class="note" id="model-status" role="status"></p>
+  <div id="model-report" hidden>
+    <div id="model-metrics" class="stats"></div>
+    <div class="capture-controls">
+      <label for="model-axis">动作对比</label><select id="model-axis"></select>
+      <span class="curve-key">人工示教</span><span class="curve-key predicted">模型预测</span>
+    </div>
+    <canvas id="model-chart" role="img" aria-label="首轮验证数据的示教与预测动作曲线"></canvas>
+    <p class="note" id="chart-label"></p>
+  </div>
+</section>
 </main>
+<script type="module" src="./models.mjs"></script>
 <script type="module" src="./workspace.mjs"></script>
 <script type="module" src="./fruit-capture.mjs"></script>
 <script type="module" src="./voice-commands.mjs"></script>

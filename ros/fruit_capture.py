@@ -122,7 +122,16 @@ class FruitCapture:
             else:
                 if not self.active or payload.get('id') != self.active['id']:
                     raise CaptureError('此轮录制已结束或已切换，请查看当前状态。')
-                if operation == 'cancel':
+                if operation == 'stage':
+                    if self.active['task'] != POUR or not self.active['samples']:
+                        raise CaptureError('请先开始倒水递杯示教。')
+                    stages = self.active.setdefault('stages', {})
+                    sequence = ('抓杯', '倒水', '放回', '递杯')
+                    if (len(stages) >= len(sequence) or sequence[len(stages)] != payload.get('stage')
+                            or self.active['samples'] - 1 in stages.values()):
+                        raise CaptureError('请按顺序标记不同阶段。')
+                    stages[payload['stage']] = self.active['samples'] - 1
+                elif operation == 'cancel':
                     shutil.rmtree(self.pending)
                     self.active = None
                     self.recording = None
@@ -297,7 +306,8 @@ class FruitCapture:
             meta = self.read_episode(folder)
             if not isinstance(meta, dict):
                 continue
-            entry = {key: meta[key] for key in ('fruit', 'outcome', 'samples', 'sample_hz', 'saved', 'ended_ns', 'official_batch')
+            entry = {key: meta[key] for key in ('fruit', 'outcome', 'samples', 'sample_hz', 'saved', 'ended_ns',
+                                                'official_batch', 'official_episode', 'stages')
                      if key in meta}
             entry['task'] = task
             entry['id'] = folder.name

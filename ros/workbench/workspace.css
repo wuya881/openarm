@@ -77,7 +77,30 @@ button:disabled { opacity: .45; cursor: default; }
 .camera-image[hidden], .camera-empty[hidden] { display: none; }
 .camera-name { display: flex; justify-content: space-between; padding: 13px 15px; font-size: 12px; }
 .camera-name span { color: #8d9a92; }
-.capture-panel { margin-top: 20px; }
+.capture-panel, .model-panel { margin-top: 20px; }
+.work-links, #health-result:not([hidden]) { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; margin: 0 0 16px; font-size: 13px; }
+.work-links a { text-decoration: none; font-weight: 600; padding: 10px 0; }
+.work-links a:hover { text-decoration: underline; }
+.work-links button { margin-left: auto; padding: 8px 12px; font-size: 13px; }
+#health-result span { color: #93421b; }
+#health-result .available { color: var(--green); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr)); gap: 10px; margin: 14px 0; }
+.stats div { padding: 13px 15px; background: #edf4f0; border-radius: 8px; color: #52655e; font-size: 13px; }
+.stats strong { display: block; color: #174c41; margin-bottom: 5px; font-size: 16px; }
+.curve-key { font-size: 13px; color: var(--green); }
+.curve-key.predicted { color: #b6521a; }
+.curve-key::before { content: ''; display: inline-block; width: 18px; margin-right: 5px; border-top: 2px solid; vertical-align: middle; }
+#model-chart { width: 100%; height: 200px; display: block; margin-top: 12px; }
+#capture-stage { margin-top: 8px; }
+#models-title, #capture-title, #teleop { scroll-margin-top: 24px; }
+.model-panel .section-line { margin-bottom: 16px; gap: 6px; flex-wrap: wrap; }
+.model-panel .section-line h2 { margin: 0; }
+.capture-controls select { max-width: 100%; }
+@media (max-width: 540px) {
+  .work-links { column-gap: 13px; }
+  .work-links button { margin: 0; }
+  #model-version { font-size: 14px; }
+}
 #capture-hint { font-size: 13px; color: #435d55; }
 #capture-batches a { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; min-height: 44px; }
 #capture-batches a span { color: #435d55; }

@@ -15,10 +15,12 @@ import signal
 import ssl
 import subprocess
 import tempfile
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 from urllib.parse import parse_qs, urlsplit
-from capture_export import export_batch
+from capture_export import audited_export, export_batch
+from training.bundle import ModelLibrary
+from training.tasks import TASKS
 from dora_start_pose import load_start_pose
 from dora_live_feedback import read_capture_feedback, read_feedback
 from fruit_capture import CaptureError, FruitCapture, capture_root
@@ -29,6 +31,8 @@ from voice_commands import AUDIO_FORMATS, AUDIO_MAX_BYTES, VoiceError, VoiceReco
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / 'workbench'
+MODELS = ModelLibrary(Path.home() / 'openarm-data' / 'models')
+AUDIT = Lock()
 LOCAL_TLS = ssl._create_unverified_context()
 MAX_SIGNAL = 1024 * 1024
 OFFICIAL_ASSETS = frozenset(('ar.js', 'connection.js', 'instructions.js', 'panel.js', 'stereo.js', 'video-source.js'))
@@ -234,6 +238,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.asset(ROOT / 'workspace_transport.mjs', ROOT)
         elif path.path == '/voice/status':
             self.send_json(200, {'ready': self.server.voice is not None})
+        elif path.path == '/models':
+            library = getattr(self.server, 'models', MODELS)
+            self.send_json(200, {task: {'versions': library.versions(task), 'selected': library.selected(task)}
+                                 for task in TASKS})
+        elif path.path == '/workbench-check':
+            library = getattr(self.server, 'models', MODELS)
+            self.send_json(200, {
+                'cameras': {route: self.server.cameras[route].latest(max_age=1) is not None for route in CAMERA_ENV},
+                'dora': dora_entry_ready(self.server), 'voice': self.server.voice is not None,
+                'models': {task: library.selected(task) for task in TASKS}
+            })
         elif path.path.startswith('/fruit-capture/'):
             capture = getattr(self.server, 'capture', None)
             replay = CAPTURE_FILE.fullmatch(path.path)
@@ -241,6 +256,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             download = CAPTURE_DOWNLOAD.fullmatch(path.path)
             if capture is not None and path.path == '/fruit-capture/status':
                 self.send_json(200, capture.status())
+            elif capture is not None and path.path in ('/fruit-capture/audit', '/fruit-capture/merged.zip'):
+                task = parse_qs(path.query).get('task', [''])[0]
+                self.review_task(capture, task, path.path.endswith('.zip'))
             elif capture is not None and path.path == '/fruit-capture/directory':
                 task = parse_qs(path.query, keep_blank_values=True).get('task')
                 try:
@@ -306,6 +324,37 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def review_task(self, capture, task, download):
+        if task not in TASKS:
+            self.send_json(400, {'error': '请选择任务'})
+            return
+        if not AUDIT.acquire(False):
+            self.send_json(409, {'error': '正在质检其他数据，请稍后重试'})
+            return
+        try:
+            with tempfile.TemporaryFile() as output:
+                try:
+                    report = audited_export(capture, task, output if download else None)
+                except ImportError:
+                    self.send_json(503, {'error': '请检查工作台环境中的 PyAV、PyArrow 和 PyYAML'})
+                    return
+                except (ValueError, OSError) as error:
+                    self.send_json(422, {'error': str(error)})
+                    return
+                if not download:
+                    self.send_json(200, report)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/zip')
+                self.send_header('Content-Length', str(output.tell()))
+                self.send_header('Content-Disposition', 'attachment; filename="{}-verified.zip"'.format(task))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                output.seek(0)
+                shutil.copyfileobj(output, self.wfile)
+        finally:
+            AUDIT.release()
+
     def download_batch(self, capture, task, batch):
         try:
             root = capture.dataset_path(task)
@@ -335,7 +384,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if path.path == '/voice/recognize':
             self.recognize_voice()
             return
-        if path.path in ('/fruit-capture/start', '/fruit-capture/finish', '/fruit-capture/cancel'):
+        if path.path in ('/models/import', '/models/select'):
+            self.manage_model(path.path == '/models/import')
+            return
+        if path.path in ('/fruit-capture/start', '/fruit-capture/finish', '/fruit-capture/cancel', '/fruit-capture/stage'):
             self.capture_command(path.path.rsplit('/', 1)[1])
             return
         mode = {'/sim/offer': 'simulation', '/dora/offer': 'dora-probe'}.get(path.path)
@@ -353,6 +405,28 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self.send_error(413)
             return
         self.forward(path.path, path.query, self.rfile.read(size))
+
+    def manage_model(self, upload):
+        expected = 'application/zip' if upload else 'application/json'
+        if self.headers.get('Origin') != self.server.origin or self.headers.get_content_type() != expected:
+            self.send_error(403)
+            return
+        library = getattr(self.server, 'models', MODELS)
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if upload:
+                version = library.install(self.rfile, size)
+            else:
+                if not 0 < size <= 512:
+                    raise ValueError('请选择模型版本')
+                payload = json.loads(self.rfile.read(size))
+                version = payload['version']
+                library.select(payload['task'], version)
+            self.send_json(200, {'version': version})
+        except (TypeError, KeyError, ValueError, RecursionError) as error:
+            self.send_json(400, {'error': str(error)})
+        except OSError:
+            self.send_json(500, {'error': '模型保存失败，请检查磁盘和权限'})
 
     def recognize_voice(self):
         if self.headers.get('Origin') != self.server.origin:
@@ -382,8 +456,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         except VoiceError as error:
             self.send_json(error.status, {'error': str(error)})
             return
-        self.send_json(200, {'transcript': transcript, 'command': match_command(transcript),
-                             'model_ready': False})
+        command = match_command(transcript)
+        payload = {'transcript': transcript, 'command': command, 'model_ready': False}
+        version = getattr(self.server, 'models', MODELS).selected(command)
+        if version:
+            payload['matched_version'] = version
+        self.send_json(200, payload)
 
     def capture_command(self, operation):
         capture = getattr(self.server, 'capture', None)

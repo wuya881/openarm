@@ -84,7 +84,7 @@ def review_episode(samples, manifest, image_path, input_names, max_age_ns, sampl
                     item = (images.get(name) if isinstance(images, dict) else None) if camera else row.get(name)
                     item = item if isinstance(item, dict) else {}
                     source = timestamp(item.get('timestamp_ns'))
-                    if (source is None or source < previous_sources.get(name, 0) or
+                    if (source is None or source <= previous_sources.get(name, 0) or
                             (stamp is not None and not 0 <= stamp - source <= max_age_ns[name])):
                         add('source_' + name, label + '时间戳异常', frame=frame, seconds=seconds)
                     if source is not None:

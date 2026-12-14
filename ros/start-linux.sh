@@ -87,7 +87,7 @@ root = Path(sys.argv[1])
 required = ('workbench/index.html', 'workbench/wrist-xr-camera.mjs', 'workbench/fruit-capture.mjs',
             'workbench/voice-commands.mjs', 'voice_commands.py', 'openarm_capture_dataset.py',
             'capture_export.py', 'training/tasks.py', 'training/convert.py', 'training/train_act.py',
-            'training/evaluate.py')
+            'training/evaluate.py', 'training/bundle.py', 'workbench/models.mjs')
 if not all((root / name).is_file() for name in required):
     raise SystemExit('Extract the complete OpenArm deployment ZIP.')
 static = Path(webxr.__file__).parent / 'static'

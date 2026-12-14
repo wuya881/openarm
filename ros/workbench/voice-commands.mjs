@@ -41,7 +41,16 @@ async function recognize(recording) {
     if (active !== recording) return;
     if (!response.ok) throw new Error(result.error || '语音服务暂时不可用，请重试。');
     const label = commandLabels[result.command];
-    if (label) show(`已识别「${label}」，动作模型未就绪。`);
+    if (label) {
+      const match = result.matched_version;
+      show(`已识别「${label}」，` + (match ? '匹配版本 ' + match.slice(0, 8) : '未选择模型') + '。仅预览，机械臂未执行。');
+      if (match) window.dispatchEvent(new CustomEvent('model-match', {detail: result}));
+      if (document.querySelector('#voice-speak').checked && window.speechSynthesis) {
+        const speech = new SpeechSynthesisUtterance(label + (match ? '，已匹配模型，仅预览。' : '，未选择模型。'));
+        speech.lang = 'zh-CN';
+        window.speechSynthesis.speak(speech);
+      }
+    }
     else if (result.transcript) show(`听到「${result.transcript}」。请说「倒水」或「开始分拣」。`, true);
     else show('没听清，请再说一遍。', true);
   } catch (error) {

@@ -4,12 +4,14 @@ import json
 from pathlib import Path
 
 from .train_act import dataset_details
+from .bundle import write_bundle
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset', type=Path)
     parser.add_argument('checkpoint', type=Path, help='Path to pretrained_model')
+    parser.add_argument('--bundle', type=Path, help='New ZIP for offline review in the workbench')
     args = parser.parse_args()
     task, train, validation = dataset_details(args.dataset)
     config = json.loads((args.checkpoint / 'train_config.json').read_text(encoding='utf-8'))
@@ -29,6 +31,7 @@ def main():
     policy.eval()
     preprocess, postprocess = make_pre_post_processors(policy.config, str(args.checkpoint))
     errors = []
+    trace = []
     with torch.inference_mode():
         for index in validation:
             episode = data.meta.episodes[index]
@@ -40,11 +43,16 @@ def main():
                 if prediction.shape != (8,) or not torch.isfinite(prediction).all():
                     raise ValueError('Expected eight finite action values')
                 errors.append((prediction - row['action'].cpu()).abs())
+                if index == validation[0] and len(trace) < 500:
+                    trace.append(row['action'].cpu().reshape(-1).tolist() + prediction.tolist())
     if not errors:
         raise ValueError('No validation frames')
     mae = torch.stack(errors).mean(dim=0)
-    print(json.dumps({'task': task, 'episodes': len(validation), 'frames': len(errors),
-                      'arm_mae_rad': mae[:7].mean().item(), 'gripper_mae_rad': mae[7].item()}))
+    report = {'task': task, 'episodes': len(validation), 'frames': len(errors),
+              'arm_mae_rad': mae[:7].mean().item(), 'gripper_mae_rad': mae[7].item()}
+    print(json.dumps(report, allow_nan=False))
+    if args.bundle:
+        write_bundle(args.checkpoint, args.bundle, dict(report, trace=trace))
 
 
 if __name__ == '__main__':

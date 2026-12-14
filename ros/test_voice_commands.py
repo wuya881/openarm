@@ -46,6 +46,16 @@ class VoiceCommandsTest(unittest.TestCase):
         handler.send_error.assert_called_once_with(403)
         handler.server.voice.transcribe.assert_not_called()
 
+    def test_matches_selected_version_without_enabling_motion(self):
+        handler = self.handler()
+        handler.server.models = Mock()
+        handler.server.models.selected.return_value = 'abcdef0123456789'
+        handler.do_POST()
+        handler.server.models.selected.assert_called_once_with('pour_water')
+        result = handler.send_json.call_args[0][1]
+        self.assertEqual(result['matched_version'], 'abcdef0123456789')
+        self.assertFalse(result['model_ready'])
+
     def test_reports_recognition_unavailable(self):
         handler = self.handler(path='/voice/status')
         handler.server.voice = None

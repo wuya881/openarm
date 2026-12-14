@@ -1,6 +1,6 @@
 # 在另一台电脑上训练右臂 ACT
 
-解压工作台下载的单个批次，进入能看到 `batch/` 和 `training/` 的目录。每批只含一个任务。不同批次分别解压。手动复制时，将含 `metadata.yaml` 的批次目录命名为 `batch`，从同一版部署包复制 `training` 到旁边。
+在工作台选任务，展开「查看录制与导出训练批次」，点「检查全部轮次」后「合并导出合格轮次」。解压进入能看到 `batch/` 和 `training/` 的目录。每包只含一个任务。合并包中的 `sources.json` 保存新旧编号、批次号和倒水阶段起始帧。原始批次下载只供备份和排查，未经完整质检。
 
 ## 1. 转为 LeRobot v3.0
 
@@ -35,7 +35,9 @@ python -m training.train_act dataset-v3 runs/check --smoke --device cpu --steps 
 使用训练时的同一份数据和对应的 `pretrained_model` 文件夹。示例使用 GPU 试训输出，CPU 流程检查时将 `runs/first` 改成 `runs/check`。若拷贝时未保留 last 链接，请指定实际步数目录。
 
 ```bash
-python -m training.evaluate dataset-v3 runs/first/checkpoints/last/pretrained_model
+python -m training.evaluate dataset-v3 runs/first/checkpoints/last/pretrained_model --bundle act-review.zip
 ```
 
-输出验证轮数、帧数、七个关节和夹爪的平均绝对误差（弧度）。转换器生成的归一化统计覆盖整个批次，结果用于离线调试。正式评估另留独立采集批次。模型导回时复制整个 `pretrained_model`，包含配置、权重和预处理参数。实机动作执行仍需单独接入和验证。
+输出验证轮数、帧数、七个关节和夹爪的平均绝对误差（弧度）。转换器生成的归一化统计覆盖整个批次，结果用于离线调试。正式评估另留独立采集批次。
+
+将新生成的 `act-review.zip` 带回工作台。每次生成使用新文件名。在「模型与验证」导入 ZIP，核对任务，选择关节或夹爪，查看第一轮验证的前 500 帧以内的预测和示教曲线。统计误差使用全部验证帧。点击「设为匹配版本」，以后语音命中该任务时显示对应版本。工作台只读取报告并保存模型包，不执行推理或运动。
