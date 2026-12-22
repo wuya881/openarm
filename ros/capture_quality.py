@@ -80,7 +80,7 @@ def review_episode(samples, manifest, image_path, input_names, max_age_ns, sampl
 
                 images = row.get('images')
                 for name, label in input_names.items():
-                    camera = name in ('overhead', 'wrist_right')
+                    camera = name in ('overhead', 'wrist_right', 'wrist_left')
                     item = (images.get(name) if isinstance(images, dict) else None) if camera else row.get(name)
                     item = item if isinstance(item, dict) else {}
                     source = timestamp(item.get('timestamp_ns'))
@@ -92,7 +92,7 @@ def review_episode(samples, manifest, image_path, input_names, max_age_ns, sampl
                     if camera:
                         filename = item.get('file')
                         if (not isinstance(filename, str) or filename != f'{name}-{source}.jpg' or
-                                not re.fullmatch(r'(?:overhead|wrist_right)-[0-9]{6,}\.jpg', filename) or
+                                not re.fullmatch(r'(?:overhead|wrist_right|wrist_left)-[0-9]{6,}\.jpg', filename) or
                                 not valid_jpeg(image_path(filename))):
                             add('image_' + name, label + '画面缺失或 JPEG 不完整', frame=frame, seconds=seconds)
                     elif not valid_positions(item.get('positions')):

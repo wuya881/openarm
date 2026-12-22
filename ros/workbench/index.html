@@ -6,30 +6,48 @@
 <link rel="stylesheet" href="./workspace.css">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/examples/jsm/":"./vendor/addons/"}}</script>
 </head>
-<body>
+<body data-workspace="teleop">
 <header class="top"><div class="brand">OpenArm<span>操作工作台 / 01</span></div><div class="live"><i class="dot"></i><span id="connection">正在读取实机</span></div></header>
 <main class="layout">
-<div class="heading"><div><p class="eyebrow">OPENARM 1.0 · QUEST</p><h1>双臂遥操作</h1></div><button class="stop" id="stop">退出工作台 VR</button></div>
-<nav class="work-links" aria-label="工作台导航">
-  <a href="#teleop">遥操作</a><a href="#capture-title">示教采集</a><a href="#models-title">模型与验证</a>
-  <button id="health" type="button">检查设备与服务</button>
+<div class="heading"><div><p class="eyebrow">OPENARM 1.0 · QUEST</p><h1>双臂工作台</h1></div>
+  <div class="tools"><button id="health" type="button">检查设备与服务</button><button class="stop" id="stop">退出工作台 VR</button></div></div>
+<nav class="mode-picker" aria-label="工作模式">
+  <button data-page="teleop" aria-pressed="true">遥操作<small>手柄跟随与 VR 仿真</small></button>
+  <button data-page="capture" aria-pressed="false">示教采集<small>录制、质检与导出</small></button>
+  <button data-page="auto" aria-pressed="false">自主执行<small>语音选模 · 仅预览</small></button>
+  <button data-page="grippers" aria-pressed="false">夹爪诊断<small>双侧反馈与零点标定</small></button>
 </nav>
+<p id="mode-warning" role="status"></p>
 <div id="health-result" hidden role="status"></div>
+<section id="grippers" aria-label="夹爪诊断与标定"></section>
+<section class="card panel voice-control" aria-labelledby="voice-title">
+  <div><h2 id="voice-title">语音指令</h2>
+    <p id="voice-hint">按住说「倒水」或「开始分拣」，说完松开。</p>
+    <p class="note">当前仅识别指令、匹配 ACT 模型。机械臂不会执行动作。</p>
+    <label><input type="checkbox" id="voice-speak"> 朗读匹配结果</label>
+  </div>
+  <div><button class="primary" id="voice-hold" type="button" aria-describedby="voice-hint" disabled>按住说话</button>
+    <p id="voice-status" role="status">正在检查语音服务…</p></div>
+</section>
 <div class="columns" id="teleop">
 <section class="card model-card"><div class="model-head"><span id="model-title">OpenArm 1.0 · 实机模型</span><span class="badge" id="mode">等待实机反馈</span></div><div id="view"></div><div class="model-foot"><div class="legend"><span><i></i>实机关节反馈</span></div><span id="mesh-state">载入 1.0 模型…</span></div></section>
 <aside class="side">
 <section class="card panel"><h2>控制会话</h2><div class="buttons"><button class="primary" id="enter" disabled>进入 VR 仿真</button><button id="real" disabled>进入实机跟随</button></div>
-  <div class="voice-control" aria-labelledby="voice-title">
-    <h3 id="voice-title">语音指令</h3>
-    <button id="voice-hold" type="button" aria-describedby="voice-hint" disabled>按住说话</button>
-    <p id="voice-hint" class="note">按住说「倒水」或「开始分拣」，说完松开。</p>
-    <p id="voice-status" role="status">正在检查语音服务…</p>
-    <label class="note"><input type="checkbox" id="voice-speak"> 朗读匹配结果</label>
-  </div>
   <p class="note" id="real-state">正在检查官方 Dora 实机入口…</p><p class="note">实机跟随直接进入官方 Dora 控制会话。退出头显后回到工作台。</p><p class="note">仿真只更新头显内的虚拟机械臂。松开双手约半秒后，握持对应手柄移动；松手保持。B 停止，松手后 X 恢复。</p><p class="note">虚拟夹爪初始闭合。第一次扣一下对应前扳机再松开，夹爪就会张开。之后扣下闭合，松开张开。</p><pre id="status" aria-live="polite">正在连接仿真服务…</pre></section>
-<section class="card panel"><h2>运行状态</h2><div class="row"><span>实机关节反馈</span><span class="value" id="joint-feedback">正在检查</span></div><div class="row"><span>工作台左手柄</span><span class="value" id="left-state">—</span></div><div class="row"><span>工作台右手柄</span><span class="value" id="right-state">—</span></div><div class="row"><span>仿真平移上限</span><span class="value">150 mm/s</span></div><div class="row"><span>仿真旋转上限</span><span class="value">1.2 rad/s</span></div><div class="row"><span>仿真握持范围</span><span class="value">300 mm / 135°</span></div></section>
+<section class="card panel"><h2>运行状态</h2><div class="row"><span>实机关节反馈</span><span class="value" id="joint-feedback">正在检查</span></div><div class="row"><span>工作台左手柄</span><span class="value" id="left-state">—</span></div><div class="row"><span>工作台右手柄</span><span class="value" id="right-state">—</span></div><div class="row"><span>仿真平移上限</span><span class="value">150 mm/s</span></div><div class="row"><span>仿真旋转上限</span><span class="value">1.2 rad/s</span></div><div class="row"><span>仿真握持范围</span><span class="value">300 mm / 135°</span></div>
+  <div class="row"><span>平移比例</span><span class="value">1 : 1</span></div>
+  <div class="row"><span>实机平移上限</span><span class="value">1000 mm/s</span></div>
+  <div class="row"><span>实机旋转上限</span><span class="value">6 rad/s</span></div>
+  <div class="row"><span>实机 IK 上限</span><span class="value">250 Hz</span></div>
+  <div class="row"><span>左臂目标输出</span><span class="value" id="ik-left">—</span></div>
+  <div class="row"><span>右臂目标输出</span><span class="value" id="ik-right">—</span></div>
+  <div class="row"><span>左前扳机</span><span class="value" id="left-trigger">—</span></div>
+  <p class="note">左爪方向测试 · 0 至 +0.06 rad。首次扣扳机对齐，松开侧握键和前扳机后再轻扣。仅空载测试。</p>
+  <div class="row"><span>左爪目标 / 下发 / 实测 (rad)</span><span class="value" id="left-j8">—</span></div>
+  <p class="note">最近 1 秒的目标发送频率和平均延迟。计时从 Dora 发布手柄帧到 IK 发出目标，不含网络传输和电机响应。</p>
+</section>
 </aside></div>
-<section class="camera-section">
+<section class="camera-section" hidden>
   <div class="section-line"><h2 class="section-title">观察视角</h2></div>
   <div class="cameras">
     <div class="card" data-camera="head">
@@ -50,7 +68,8 @@
   </div>
 </section>
 <section class="card panel capture-panel" aria-labelledby="capture-title">
-  <h2 id="capture-title">示教采集</h2>
+  <div class="section-line"><h2 id="capture-title">示教采集</h2><div id="capture-session"></div></div>
+  <p id="capture-help">双臂采集 · 10 Hz · 俯视、左腕、右腕。电脑端开始录制后，Quest 进入实机跟随并分别对齐双臂。完成后保持连接，在电脑端保存。</p>
   <div class="capture-controls">
     <label for="capture-task">任务</label>
     <select id="capture-task" aria-describedby="capture-hint">
@@ -71,6 +90,7 @@
   <button id="capture-stage" hidden></button>
   <div class="capture-last" id="capture-last" hidden>
     <span id="capture-result"></span><button id="capture-replay" aria-expanded="false" aria-controls="capture-review" hidden>回放最近一轮</button>
+    <button id="capture-undo" hidden disabled>删除上一条录制</button>
   </div>
   <div class="capture-quality" id="capture-quality" hidden>
     <p id="capture-quality-status" role="status"></p>
@@ -78,6 +98,9 @@
   </div>
   <details class="capture-directory" id="capture-directory">
     <summary>查看录制与导出训练批次</summary>
+    <div class="capture-controls"><label for="capture-layout">历史数据</label>
+      <select id="capture-layout"><option value="dual">双臂 · 三路相机</option><option value="right">旧版右臂 · 两路相机</option></select>
+    </div>
     <div id="capture-stats" class="stats"></div>
     <div class="capture-controls">
       <button id="capture-audit" type="button">检查全部轮次</button>
@@ -97,6 +120,7 @@
     <p class="note" id="capture-review-title"></p>
     <div class="capture-views">
       <figure><img id="capture-overhead" alt="示教俯视画面"><figcaption id="capture-overhead-label">俯视</figcaption></figure>
+      <figure id="capture-left-view"><img id="capture-left" alt="示教左腕画面"><figcaption id="capture-left-label">左腕</figcaption></figure>
       <figure><img id="capture-wrist" alt="示教右腕画面"><figcaption id="capture-wrist-label">右腕</figcaption></figure>
     </div>
     <div class="capture-controls">
@@ -129,21 +153,77 @@
   </div>
 </section>
 </main>
+<script>
+{
+  const body = document.body;
+  const buttons = document.querySelectorAll('[data-page]');
+  const warning = document.getElementById('mode-warning');
+  const recording = document.querySelector('.capture-panel');
+  const model = document.querySelector('.model-panel');
+  const cameras = document.querySelector('.camera-section');
+  cameras.before(recording, model);
+  const controls = document.querySelector('#teleop .buttons');
+  const real = document.getElementById('real');
+  const realState = document.getElementById('real-state');
+  const handoff = document.getElementById('capture-session');
+  function choose(page) {
+    const current = body.dataset.workspace;
+    warning.textContent = '';
+    if (page === current) return;
+    if (body.dataset.xrActive || body.dataset.xrPending) {
+      warning.textContent = '请先退出当前 VR 会话，再切换模式。';
+      return;
+    }
+    if (page !== 'capture' && (body.dataset.recording || body.dataset.saving)) {
+      warning.textContent = '请先保存或取消本轮示教，再切换模式。';
+      return;
+    }
+    if (page === 'auto' && body.dataset.following) {
+      warning.textContent = '正在接收实机跟随目标，请先退出遥操作。';
+      return;
+    }
+    body.dataset.workspace = page;
+    if (page === 'capture') handoff.append(real, realState);
+    else { controls.append(real); controls.after(realState); }
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.page === page));
+    window.dispatchEvent(new Event('workspace-change'));
+  }
+  for (const button of buttons) button.onclick = () => {
+    choose(button.dataset.page);
+    history.replaceState(null,'',location.pathname + location.search + '#' + body.dataset.workspace);
+  };
+  function route() {
+    const hash = location.hash.slice(1);
+    choose(hash==='grippers' ? hash : hash.startsWith('capture') ? 'capture' : ['models-title','voice-title','auto'].includes(hash) ? 'auto' : 'teleop');
+  }
+  window.addEventListener('hashchange', route);
+  window.addEventListener('workbench-occupied', () => {
+    if (body.dataset.workspace !== 'auto') return;
+    choose(body.dataset.recording ? 'capture' : 'teleop');
+    warning.textContent = '检测到示教录制或实机跟随，已退出语音预览。';
+  });
+  route();
+}
+</script>
 <script type="module" src="./models.mjs"></script>
+<script type="module" src="./grippers.mjs"></script>
 <script type="module" src="./workspace.mjs"></script>
 <script type="module" src="./fruit-capture.mjs"></script>
 <script type="module" src="./voice-commands.mjs"></script>
 <script>
 const previewInterval = 1000 / 15;
+const previewEnabled = () => document.body.dataset.workspace === 'capture';
 document.querySelectorAll('[data-camera]').forEach(card => {
   const image = card.querySelector('.camera-image');
   const empty = card.querySelector('.camera-empty');
   const state = card.querySelector('.camera-name span');
   let requestedAt = 0;
+  let timer;
 
   function refresh() {
+    if (!previewEnabled()) return;
     if (document.hidden || document.body.dataset.xrActive) {
-      setTimeout(refresh, 400);
+      timer = setTimeout(refresh, 400);
       return;
     }
     requestedAt = performance.now();
@@ -151,18 +231,34 @@ document.querySelectorAll('[data-camera]').forEach(card => {
   }
 
   function update(online) {
+    if (!previewEnabled()) return;
     if (image.hidden === online) {
       image.hidden = !online;
       empty.hidden = online;
       state.textContent = online ? '画面在线' : '未连接';
     }
     const elapsed = performance.now() - requestedAt;
-    setTimeout(refresh, online ? Math.max(0, previewInterval - elapsed) : 2000);
+    timer = setTimeout(refresh, online ? Math.max(0, previewInterval - elapsed) : 2000);
   }
 
+  const section = card.closest('.camera-section');
+  function syncPreview() {
+    section.hidden = !previewEnabled();
+    if (section.hidden) {
+      clearTimeout(timer);
+      image.removeAttribute('src');
+      image.hidden = true;
+      empty.hidden = false;
+      state.textContent = '未连接';
+    } else if (!image.hasAttribute('src')) {
+      clearTimeout(timer);
+      refresh();
+    }
+  }
   image.onload = () => update(true);
   image.onerror = () => update(false);
-  refresh();
+  window.addEventListener('workspace-change', syncPreview);
+  syncPreview();
 });
 </script>
 </body></html>

@@ -18,6 +18,9 @@ class NominalIK:
     arm_solver = OfficialIK
     linear_limit, angular_limit, max_joint_speed = LINEAR_LIMIT, ANGULAR_LIMIT, .3
 
+    def speed_limits(self):
+        return self.arm_solver.joint_speed_limits or (self.max_joint_speed,) * 7
+
     def __init__(self, xml, reference, measured):
         self.model = FKModel(xml)
         self.solvers = {arm:self.arm_solver(xml, arm) for arm in ARMS}
@@ -63,7 +66,7 @@ class NominalIK:
             if solver.np.max(solver.np.abs(result[other:other+7]-seed[other:other+7])) > 1e-6:
                 raise ValueError('Official position IK changed the inactive arm')
             q = [float(v) for v in result[solver.offset:solver.offset+7]]
-            if max(abs(a-b) for a,b in zip(q,q0)) > self.max_joint_speed*.02+.0001:
+            if any(abs(a-b) > speed*solver.period+.0001 for a,b,speed in zip(q,q0,self.speed_limits())):
                 raise ValueError('Official position IK exceeded its native joint step')
             for name, value in zip(solver.names,q):
                 if not solver.limits[name][0] <= value <= solver.limits[name][1]:
@@ -72,9 +75,9 @@ class NominalIK:
         # A single scale preserves coordinated progress across both arms.
         factor = 1.
         for arm, q in results.items():
-            for name, value in zip(self.solvers[arm].names,q):
+            for name, value, speed in zip(self.solvers[arm].names,q,self.speed_limits()):
                 change = abs(value-reference[name])
-                if change:factor = min(factor, self.max_joint_speed*dt/change)
+                if change:factor = min(factor, speed*dt/change)
         for _ in range(24):
             candidate = dict(reference)
             for arm, q in results.items():

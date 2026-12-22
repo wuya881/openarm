@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {Matrix4,Quaternion,Vector3,Euler} from 'three';
 
 export function officialFixture(arm,angles){
- const xml=readFileSync(new URL('../public/model/openarm.urdf',import.meta.url),'utf8').replace(/<!--[\s\S]*?-->/g,'');
+ const xml=readFileSync(new URL('../../public/model/openarm.urdf',import.meta.url),'utf8').replace(/<!--[\s\S]*?-->/g,'');
  const attr=(text,name,fallback='')=>text.match(new RegExp(`${name}="([^"]*)"`))?.[1]??fallback;
  const tag=(text,name)=>text.match(new RegExp(`<${name}\\s+([^>]*)`))?.[1]??'';
  const vector=text=>new Vector3(...text.trim().split(/\s+/).map(Number));

@@ -12,6 +12,39 @@ OFFICIAL_RECORDER = find_spec('dora_openarm_dataset_recorder') is not None
 
 class FruitCaptureTests(unittest.TestCase):
     @unittest.skipUnless(OFFICIAL_RECORDER, 'requires the official Dora recorder')
+    def test_undo_only_latest_and_exclude_from_next_export(self):
+        import yaml
+        from fruit_capture import CaptureError, FruitCapture
+        from capture_export import export_batch
+        from io import BytesIO
+        from zipfile import ZipFile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'raw'
+            now = [10000000000]
+            recorder = FruitCapture(root, lambda: self.inputs(now[0]), clock=lambda: now[0])
+            def record():
+                active = recorder.command('start', {'fruit':'banana'})['active']
+                now[0] += 100000000
+                recorder.tick()
+                return recorder.command('finish', {'id':active['id'], 'outcome':'success'})['last']
+            first, wrong = record(), record()
+            with self.assertRaises(CaptureError):
+                recorder.command('undo', {'id': first['id']})
+            self.assertIsNone(recorder.command('undo', {'id': wrong['id']})['last'])
+            with self.assertRaises(CaptureError):
+                recorder.command('undo', {'id': wrong['id']})
+            self.assertTrue((root/('.removed-'+wrong['id'])/'episode.json').exists())
+            third = record()
+            stream = BytesIO()
+            export_batch(stream, recorder.dataset_root, first['official_batch'])
+            with ZipFile(stream) as archive:
+                entries = yaml.safe_load(archive.read('batch/metadata.yaml'))['episodes']
+                self.assertEqual([row['id'] for row in entries], ['0','2'])
+                self.assertFalse(any('/episodes/1/' in path for path in archive.namelist()))
+            restored = FruitCapture(root, lambda: {})
+            self.assertEqual([e['id'] for e in restored.directory()['episodes']], [third['id'],first['id']])
+
+    @unittest.skipUnless(OFFICIAL_RECORDER, 'requires the official Dora recorder')
     def test_three_models_share_the_basket_destination_and_apple_is_retired(self):
         from fruit_capture import CaptureError, FruitCapture, capture_root
 

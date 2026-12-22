@@ -26,6 +26,19 @@ class SplitJpegTests(unittest.TestCase):
 
 
 class CameraStartupTests(unittest.TestCase):
+    def test_reader_recovers_one_dead_camera_and_stops(self):
+        from head_camera import CameraPreview
+        preview = CameraPreview('/dev/test')
+        with patch('head_camera.subprocess.Popen', side_effect=[Mock(),Mock()]) as launch, \
+             patch('head_camera.threading.Thread'), patch.object(preview, '_read') as read, \
+             patch.object(preview.stopping, 'wait', side_effect=[False,True]):
+            with preview:
+                preview._supervise()
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(launch.call_count, 2)
+                self.assertIsNone(preview.process)
+            self.assertTrue(preview.stopping.is_set())
+
     def test_realsense_uses_its_own_input_after_the_wrist_cameras(self):
         env = {
             'OPENARM_RIGHT_WRIST_CAMERA': '/dev/right',

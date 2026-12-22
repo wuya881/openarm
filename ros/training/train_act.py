@@ -1,4 +1,4 @@
-"""Train a local ACT checkpoint from a right-arm LeRobot v3 dataset."""
+"""Train a local ACT checkpoint from a single or dual arm LeRobot v3 dataset."""
 import argparse
 import json
 from pathlib import Path
@@ -35,12 +35,17 @@ def dataset_details(root):
     info = json.loads((root / 'meta/info.json').read_text(encoding='utf-8'))
     if info['codebase_version'] != 'v3.0' or info['fps'] != 10 or info['total_frames'] <= 0:
         raise ValueError('Expected a nonempty 10 Hz LeRobot v3.0 dataset')
-    names = ['right_joint{}.pos'.format(i) for i in range(1, 8)] + ['right_gripper.pos']
+    dual = info['features']['action']['shape'] == [16]
+    sides = ('right', 'left') if dual else ('right',)
+    names = [side+'_'+suffix for side in sides for suffix in
+             ['joint{}.pos'.format(i) for i in range(1, 8)] + ['gripper.pos']]
+    if dual != ('observation.images.wrist_left' in info['features']):
+        raise ValueError('Left wrist and arm layout mismatch')
     for key in ['observation.state', 'action']:
         feature = info['features'][key]
-        if feature['shape'] != [8] or feature['names'] != names:
+        if feature['shape'] != [len(names)] or feature['names'] != names:
             raise ValueError('Unexpected joint order or shape: ' + key)
-    for camera in ['ceiling', 'wrist_right']:
+    for camera in ['ceiling'] + ['wrist_'+side for side in sides]:
         key = 'observation.images.' + camera
         if info['features'][key]['dtype'] != 'video' or not any((root / 'videos' / key).glob('*/*.mp4')):
             raise ValueError('Missing camera video: ' + key)

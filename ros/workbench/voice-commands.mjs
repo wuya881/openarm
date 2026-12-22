@@ -3,6 +3,13 @@ const status = document.querySelector('#voice-status');
 const mimeTypes = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
 const commandLabels = { pour_water: '倒水', sort_items: '开始分拣' };
 let active;
+const inPreview = () => document.body.dataset.workspace === 'auto';
+window.addEventListener('workspace-change', () => {
+  if (!inPreview()) {
+    cancel('已退出语音预览。');
+    window.speechSynthesis?.cancel();
+  } else if (!button.disabled) show('等待说话');
+});
 
 function show(message, error = false) {
   status.textContent = message;
@@ -75,7 +82,7 @@ function finish() {
 }
 
 async function start(input, mimeType) {
-  if (active || button.disabled) return;
+  if (!inPreview() || active || button.disabled) return;
   const recording = { input, mimeType, chunks: [] };
   active = recording;
   show('正在打开麦克风…');

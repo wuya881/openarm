@@ -18,7 +18,7 @@ class V1MotionIK(NominalIK):
 
 def relative_target(hand_start, hand_now, tool_start):
     """Hands already use robot world axes. TCP poses and quaternions use xyzw."""
-    delta = limited([.5*(b-a) for a,b in zip(hand_start[0], hand_now[0])], .3)
+    delta = limited([b-a for a,b in zip(hand_start[0], hand_now[0])], .3)
     turn = multiply(hand_now[1], inverse(hand_start[1]))
     rv = limited(rotation_vector(turn), math.pi*.75)
     angle = norm(rv)

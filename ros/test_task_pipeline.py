@@ -56,6 +56,66 @@ class TaskPipelineTest(unittest.TestCase):
                 self.assertIn('batch/episodes/0/action/arms/right/state.parquet', archive.namelist())
                 self.assertIn('training/train_act.py', archive.namelist())
 
+    @unittest.skipUnless(find_spec('dora_openarm_dataset_recorder'), 'requires Dora recorder')
+    def test_dual_wait_loss_replay_and_export(self):
+        import json
+        import pyarrow.parquet as pq
+        from capture_export import audited_export
+        from PIL import Image
+        image = io.BytesIO()
+        Image.new('RGB', (64,64)).save(image, 'JPEG')
+        missing = {'action_left'}
+        def source():
+            data = self.sample()
+            data.update(state_left=(self.now,[.4]*8), action_left=(self.now,[.7]*8))
+            for key in ('overhead','wrist_right','wrist_left'):
+                data[key] = self.now,image.getvalue()
+            return {k:v for k,v in data.items() if k not in missing}
+        recorder = FruitCapture(self.root, source, clock=lambda:self.now, dual=True, dora_ready=lambda:True)
+        def tick():
+            self.now += 100_000_000
+            recorder.tick()
+        active = recorder.command('start', {'task':'pour_water'})['active']
+        tick()
+        self.assertEqual(recorder.active['samples'],0)
+        missing.clear()
+        for _ in range(4):
+            tick()
+        saved = recorder.command('finish', {'id':active['id'],'outcome':'success'})['last']
+        self.assertEqual(saved['duration_s'],.3)
+        self.assertEqual(recorder.quality(saved['id'])['status'],'pass')
+        replay = recorder.replay_path(saved['id'],'samples.jsonl')
+        row = json.loads(replay.read_text().splitlines()[0])
+        self.assertEqual(row['action_left']['positions'],[.7]*8)
+        self.assertTrue(recorder.replay_path(saved['id'],row['images']['wrist_left']['file']).is_file())
+        self.assertEqual(audited_export(recorder,'pour_water',dual=False)['eligible'],0)
+        stream = io.BytesIO()
+        self.assertEqual(audited_export(recorder,'pour_water',stream)['eligible'],1)
+        with ZipFile(stream) as z:
+            for side, value in [('right',.2),('left',.7)]:
+                table = pq.read_table(io.BytesIO(z.read('batch/episodes/0/action/arms/'+side+'/state.parquet')))
+                self.assertAlmostEqual(table['qpos'][0].as_py()[0],value)
+        recorder.command('start',{'task':'pour_water'})
+        tick()
+        missing.add('wrist_left')
+        tick()
+        self.assertEqual(recorder.last['outcome'],'invalid')
+
+    def test_both_drivers_must_supply_their_own_actions(self):
+        from unittest.mock import patch
+        import dora_live_feedback as live
+        with patch.object(live,'feedback_path',return_value=self.root/'feedback.json'):
+            for side, value in [('right',.1),('left',.6)]:
+                live.write_snapshot(live.capture_feedback_path(side),
+                                    {'epoch':side, 'state':[10,[value]*8], 'action':[12,[value]*8]})
+                sample = live.read_bimanual_feedback()
+                if side == 'right':
+                    self.assertNotIn('epoch',sample)
+                    self.assertNotIn('action_left',sample)
+            self.assertEqual(sample['epoch'],'right/left')
+            self.assertEqual(sample['action_left'][1],[.6]*8)
+            self.assertEqual(sample['action'][1],[.1]*8)
+
     def test_train_and_validation_are_disjoint(self):
         from training.train_act import split_episodes
         info = {'total_episodes': 4, 'splits': {'train': '0:3', 'val': '3:4'}}

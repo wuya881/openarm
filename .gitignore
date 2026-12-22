@@ -27,12 +27,14 @@
 /tools/*
 !/tools/check-console-layout.cjs
 !/tools/check-real-console.cjs
-!/tools/official-fk-fixture.js
-!/tools/preview-fixtures.json
+!/tools/fixtures/
+!/tools/fixtures/official-fk-fixture.js
+!/tools/fixtures/preview-fixtures.json
 !/tools/package-ros.ps1
 
 !/docs/
 /docs/*
+!/docs/ros-console.md
 !/docs/ROS算控平台部署操作.txt
 !/docs/references/
 /docs/references/*

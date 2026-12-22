@@ -89,6 +89,7 @@ class OfficialIK:
     dora_v1_tool_frame = False
     period = .02
     max_joint_speed = .3
+    joint_speed_limits = None
 
     def __init__(self, xml, arm):
         if arm not in ('left', 'right'):raise ValueError('Unknown arm')
@@ -103,8 +104,9 @@ class OfficialIK:
             setup = ArmSetup.from_args(str(path), 'bimanual', 'right_ee_control_point', 'site',
                                        'left_ee_control_point', 'site', keyframe=None, origin_frame='world')
         setup.sides = [arm]
+        speeds = self.joint_speed_limits or (self.max_joint_speed,) * len(self.names)
         params = IKParams(dt=self.period, max_iters=5, nullspace_cost=0.,
-                          velocity_limits={name:self.max_joint_speed for name in self.names})
+                          velocity_limits=dict(zip(self.names, speeds)))
         self.kin = Kinematics(setup, params)
         self.limits = {j.get('name'):(float(j.find('limit').get('lower')), float(j.find('limit').get('upper')))
                        for j in robot.findall('joint') if j.get('name') in self.names}

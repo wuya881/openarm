@@ -4,7 +4,14 @@ const status = el('status'), select = el('select'), upload = el('import');
 let library = {}, busy = false;
 
 for (const option of document.querySelector('#capture-task').options) task.add(option.cloneNode(true));
-for (let i = 0; i < 8; i++) axis.add(new Option(i < 7 ? '关节 ' + (i + 1) : '夹爪', i));
+function setAxes(width) {
+  if (axis.length === width) return;
+  axis.replaceChildren();
+  for (let i = 0; i < width; i++) {
+    const side = i < 8 ? '右' : '左';
+    axis.add(new Option(side + (i % 8 === 7 ? '夹爪' : '臂关节 ' + (i % 8 + 1)), i));
+  }
+}
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -28,7 +35,7 @@ function draw() {
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
   const index = Number(axis.value);
-  const values = rows.flatMap(r => [r[index], r[index + 8]]);
+  const values = rows.flatMap(r => [r[index], r[index + axis.length]]);
   const lo = Math.min(...values) - 0.005, hi = Math.max(...values) + 0.005;
   ctx.font = '11px sans-serif';
   ctx.fillStyle = '#52655e';
@@ -40,7 +47,7 @@ function draw() {
   }
   ctx.fillText('0 s', 45, 194);
   ctx.fillText(((rows.length - 1) / 10).toFixed(1) + ' s', width - 44, 194);
-  for (const [offset, color] of [[0, '#136958'], [8, '#b6521a']]) {
+  for (const [offset, color] of [[0, '#136958'], [axis.length, '#b6521a']]) {
     ctx.beginPath();
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
@@ -64,6 +71,7 @@ function render() {
     status.textContent = '暂无模型。请导入训练电脑用 training.evaluate 生成的 ZIP。';
     return;
   }
+  setAxes(item.width || 8);
   status.textContent = selected ? '当前匹配版本 ' + selected.slice(0, 8) : '已导入。选择版本后可用于任务匹配。';
   const stats = [['验证数据', item.episodes + ' 轮 · ' + item.frames + ' 帧'],
     ['关节平均绝对误差', item.arm_mae_rad.toFixed(4) + ' rad'],
@@ -82,7 +90,7 @@ function populate(preferred) {
   version.replaceChildren();
   for (const item of group?.versions || []) {
     const date = new Date(item.created * 1000).toLocaleDateString('zh-CN');
-    version.add(new Option(date + ' · ' + item.version.slice(0, 8), item.version));
+    version.add(new Option(date + (item.width === 16 ? ' · 双臂 · ' : ' · 右臂 · ') + item.version.slice(0, 8), item.version));
   }
   if (!version.length) version.add(new Option('暂无版本', ''));
   if (preferred || group?.selected) version.value = preferred || group.selected;
@@ -124,6 +132,12 @@ select.onclick = () => refresh('select');
 upload.onclick = () => el('file').click();
 el('file').onchange = () => refresh('import');
 window.addEventListener('resize', draw);
+window.addEventListener('workspace-change', () => {
+  if (document.body.dataset.workspace === 'auto') {
+    draw();
+    refresh();
+  }
+});
 window.addEventListener('model-match', event => {
   if (busy) return;
   task.value = event.detail.command;

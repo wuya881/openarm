@@ -3,6 +3,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 $sourceRoot = Join-Path $projectRoot 'ros'
 $destination = Join-Path $projectRoot 'public/downloads/openarm-web-ros.zip'
 $fileNames = @(
+    'passive_gripper.py',
     'coordinator.py', 'coordinator_core.py', 'jog_core.py', 'servo_jog.py',
     'official_ik.py', 'ik_process.py', 'collision_speed.py', 'servo_config.py', 'launch-servo.py', 'HEAD_CAMERA_DEPLOY.md',
     'probe_official_v1.py', 'wrist_alignment_probe.py', 'dora_v1_real.py', 'dora_v1_motion.py', 'dora_live_feedback.py',
@@ -35,6 +36,7 @@ $thirdParty = Join-Path $projectRoot 'node_modules'
 $workbenchFiles = @{
     'index.html' = Join-Path $sourceRoot 'workbench/index.html'
     'workspace.css' = Join-Path $sourceRoot 'workbench/workspace.css'
+    'grippers.mjs' = Join-Path $sourceRoot 'workbench/grippers.mjs'
     'preview-core.mjs' = Join-Path $sourceRoot 'workbench/preview-core.mjs'
     'fruit-capture.mjs' = Join-Path $sourceRoot 'workbench/fruit-capture.mjs'
     'models.mjs' = Join-Path $sourceRoot 'workbench/models.mjs'

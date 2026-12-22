@@ -411,7 +411,7 @@ async function assertGhostArm(page,arm,preview='ghost'){
   }
 
   await numericMode();
-  await page.evaluate(initial=>{Object.assign(jointPositions,initial);protocol.joints();},JSON.parse(fs.readFileSync('tools/preview-fixtures.json','utf8')).initial);
+  await page.evaluate(initial=>{Object.assign(jointPositions,initial);protocol.joints();},JSON.parse(fs.readFileSync('tools/fixtures/preview-fixtures.json','utf8')).initial);
   await page.locator('#sync').click();
   for(const arm of ['left','right']){
   await page.locator('#arm-'+arm).click();
@@ -539,7 +539,7 @@ async function assertGhostArm(page,arm,preview='ghost'){
   await page.waitForFunction(()=>!openarmDebug.busy);assert.equal(await actions(),beforeReset);
 
   // Pointer hold, cumulative clicks, and mobile preview remain usable.
-  await page.evaluate(initial=>{Object.assign(jointPositions,initial);protocol.joints();},JSON.parse(fs.readFileSync('tools/preview-fixtures.json','utf8')).initial);
+  await page.evaluate(initial=>{Object.assign(jointPositions,initial);protocol.joints();},JSON.parse(fs.readFileSync('tools/fixtures/preview-fixtures.json','utf8')).initial);
   await numericMode();await page.locator('#sync').click();
   await jogMode();await page.locator('[data-ros-rate="0.01"]').click();
   const button=page.locator('[data-ros-jog="ArrowRight"]');await button.scrollIntoViewIfNeeded();

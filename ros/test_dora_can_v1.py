@@ -19,6 +19,27 @@ def sdk_fixture():
 
 
 class DoraCANV1Tests(unittest.TestCase):
+    def test_passive_without_motor_library(self):
+        left, right = MagicMock(), MagicMock()
+        left.__enter__.return_value = left
+        right.__enter__.return_value = right
+        raw = struct.pack('=IB3x', 0x18, 8) + bytes([8,127,103,0,0,0,0,0])
+        left.recvmsg.return_value = (raw, [], 0, ('can0',))
+        receive = Mock()
+        with patch.multiple(socket,create=True,AF_CAN=29,CAN_RAW=1,SOL_CAN_RAW=101,
+                            CAN_RAW_FD_FRAMES=5,CAN_RAW_FILTER=1), \
+             patch.object(socket,'socket',side_effect=[left,right]), \
+             patch('dora_can_v1.select.select',return_value=([left],[],[])), \
+             patch('dora_can_v1.time.monotonic',side_effect=[0.,0.,0.,2.]):
+            report = listen(None,seconds=1.,on_state=receive)
+        self.assertEqual(report['can_frames_sent'],0)
+        side,ident,q,status = receive.call_args[0]
+        self.assertEqual((side,ident,status),('left',0x18,0))
+        self.assertAlmostEqual(q,-.058175,places=5)
+        for reader in (left,right):
+            reader.send.assert_not_called()
+            reader.sendto.assert_not_called()
+
     def test_dry_run_uses_v1_axes_and_official_encoder_without_socket(self):
         sdk = sdk_fixture()
         with patch.object(socket, 'socket', side_effect=AssertionError('unexpected socket')):

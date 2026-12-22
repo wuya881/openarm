@@ -41,22 +41,26 @@ def inspect(path):
         repo = json.loads(archive.read('train_config.json'))['dataset']['repo_id']
         task = report['task']
         inputs = config['input_features']
+        dual = 'observation.images.wrist_left' in inputs
+        width = 16 if dual else 8
+        cameras = ('ceiling','wrist_right','wrist_left') if dual else ('ceiling','wrist_right')
         if (task not in TASKS or repo != 'local/openarm-' + task or config['type'] != 'act'
-                or inputs['observation.state']['shape'] != [8] or config['output_features']['action']['shape'] != [8]
-                or any(inputs['observation.images.' + cam]['shape'][0] != 3 for cam in ('ceiling', 'wrist_right'))):
-            raise ValueError('模型任务或右臂输入输出不匹配')
+                or inputs['observation.state']['shape'] != [width] or config['output_features']['action']['shape'] != [width]
+                or any(inputs['observation.images.' + cam]['shape'][0] != 3 for cam in cameras)):
+            raise ValueError('模型任务或机械臂输入输出不匹配')
         for key in ('frames', 'episodes'):
             if type(report[key]) is not int or report[key] < 1:
                 raise ValueError('无有效验证轮次')
         for key in ('arm_mae_rad', 'gripper_mae_rad'):
             if not math.isfinite(report[key]) or report[key] < 0:
                 raise ValueError('验证误差异常')
-        if (len(report['trace']) > 500 or any(len(row) != 16 or not all(map(math.isfinite, row))
+        if (len(report['trace']) > 500 or any(len(row) != 2*width or not all(map(math.isfinite, row))
                                               for row in report['trace'])):
             raise ValueError('验证曲线异常')
         if archive.testzip():
             raise ValueError('文件校验失败')
-        return {k: report[k] for k in ('task', 'frames', 'episodes', 'arm_mae_rad', 'gripper_mae_rad', 'trace')}
+        report['width'] = width
+        return {k: report[k] for k in ('width', 'task', 'frames', 'episodes', 'arm_mae_rad', 'gripper_mae_rad', 'trace')}
 
 
 class ModelLibrary:

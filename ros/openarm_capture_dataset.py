@@ -1,13 +1,15 @@
-"""Connect the workbench's right-arm samples to the stock Dora dataset writer."""
+"""Connect the workbench's arm samples to the stock Dora dataset writer."""
 import shutil
 from uuid import uuid4
 
 
-CAMERA_NAMES = {'overhead': 'ceiling', 'wrist_right': 'wrist_right'}
+CAMERA_NAMES = {'overhead': 'ceiling', 'wrist_right': 'wrist_right', 'wrist_left': 'wrist_left'}
 
 
 class OfficialCaptureDataset:
-    def __init__(self, root, tasks, sample_hz):
+    def __init__(self, root, tasks, sample_hz, dual=False):
+        self.sides = ('right', 'left') if dual else ('right',)
+        self.cameras = [key for key in CAMERA_NAMES if dual or key != 'wrist_left']
         import pyarrow as arrow
         from dora_openarm_dataset_recorder.main import DatasetWriter, Episode
 
@@ -22,10 +24,10 @@ class OfficialCaptureDataset:
             'tasks': tasks,
             'equipment': {'id': 'OpenArm', 'version': '1.0',
                           'embodiments': {'arms': {'id': 'OpenArm', 'version': '1.0'}},
-                          'perceptions': {'cameras': {name: {} for name in CAMERA_NAMES.values()}}},
-            'frequencies': {'obs': {'arms': {'right': sample_hz}},
-                            'action': {'arms': {'right': sample_hz}},
-                            'cameras': dict.fromkeys(CAMERA_NAMES.values(), sample_hz)},
+                          'perceptions': {'cameras': {name: {} for name in map(CAMERA_NAMES.get, self.cameras)}}},
+            'frequencies': {'obs': {'arms': dict.fromkeys(self.sides, sample_hz)},
+                            'action': {'arms': dict.fromkeys(self.sides, sample_hz)},
+                            'cameras': dict.fromkeys(map(CAMERA_NAMES.get, self.cameras), sample_hz)},
         }
 
     def begin(self, pending, task_index):
@@ -54,11 +56,11 @@ class OfficialEpisode:
         image = arrow.Array.from_buffers(arrow.uint8(), len(jpeg), [None, arrow.py_buffer(jpeg)])
         self.camera_writer.write_camera_image(CAMERA_NAMES[name], image, stamp, 'jpeg')
 
-    def vectors(self, state, action):
-        self.episode.right_observation_timestamps.append(state[0])
-        self.episode.right_observations.append(state[1])
-        self.episode.right_action_timestamps.append(action[0])
-        self.episode.right_actions.append(action[1])
+    def vectors(self, state, action, side="right"):
+        getattr(self.episode, side+'_observation_timestamps').append(state[0])
+        getattr(self.episode, side+'_observations').append(state[1])
+        getattr(self.episode, side+'_action_timestamps').append(action[0])
+        getattr(self.episode, side+'_actions').append(action[1])
 
     def finish(self, success):
         self.episode.success = success

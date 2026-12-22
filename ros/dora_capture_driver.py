@@ -1,8 +1,70 @@
-"""Expose right-arm dispatch telemetry from the stock Dora driver."""
+"""Expose per-arm dispatch telemetry from the stock Dora driver."""
 import math
 import time
 from types import SimpleNamespace
 from uuid import uuid4
+
+
+# Direction probe only. The replacement motor's closed endpoint is unknown.
+LEFT_OPEN = 0.
+LEFT_PROBE = .06
+LEFT_SPEED = .12
+LEFT_FORCE = .25
+
+
+def left_target(trigger):
+    if not 0 <= trigger <= 1:
+        raise ValueError('Invalid left trigger')
+    return LEFT_OPEN + trigger * (LEFT_PROBE - LEFT_OPEN)
+
+
+def configure_gripper(config, side, right_open):
+    """Apply only to the workbench driver's private copy of the pedestal config."""
+    name = side + '_arm'
+    limits = config._config['joint_limits'][name]
+    moves = config.get_start_config()['moves']
+    if len(limits) != 8 or len(moves) != 1 or len(moves[0]['position'][name]) != 8:
+        raise ValueError('Unsupported pedestal startup for ' + name)
+    target = right_open
+    if side == 'left':
+        if config.get_joint_offsets(name)[7] != 0:
+            raise ValueError('Verify left gripper offset before using v1 calibration')
+        # The graph loads one private config per side. Only narrow existing limits.
+        cfg = config._config
+        if cfg.get('gripper_posforce', True) is not True:
+            raise ValueError('Left J8 probe requires POS_FORCE')
+        velocity = cfg.get('joint_velocity_limits')
+        bounds = cfg.get('gripper_posforce_limits', [50., 1.])
+        if (not velocity or len(velocity)!=8 or len(bounds)!=2 or
+                not all(math.isfinite(x) and x>0 for x in [velocity[7], *bounds])):
+            raise ValueError('Verify left gripper speed and force limits')
+        velocity[7] = min(velocity[7], LEFT_SPEED)
+        cfg['gripper_posforce_limits'] = [min(bounds[0], velocity[7]), min(bounds[1], LEFT_FORCE)]
+        # Allow the measured resting position (-0.009 rad) during startup.
+        low, high = limits[7]
+        limits[7] = [max(low, -.02), min(high, LEFT_PROBE)]
+        target = LEFT_OPEN
+    low, high = limits[7]
+    if not low <= target <= high or (side == 'left' and not low <= LEFT_PROBE <= high):
+        raise ValueError('Gripper calibration outside configured limits for ' + name)
+    for move in config.get_stop_config()['moves']:
+        stop = move['position'][name][7]
+        if not low <= stop <= high or (side == 'left' and stop != LEFT_OPEN):
+            raise ValueError('Incompatible gripper stop position for ' + name)
+    moves[0]['position'][name][7] = target
+
+
+def install_alignment(official):
+    original = official._align
+
+    def align(arm, state, new_position, name, threshold, trigger=None):
+        # RealArm validates the trigger gesture first. Only align at neutral.
+        if name == 'left_arm' and trigger == 'gripper':
+            if new_position[-1] != LEFT_OPEN:
+                return False
+        return original(arm, state, new_position, name, threshold, trigger=trigger)
+
+    official._align = align
 
 
 def install_telemetry(official, arrow):
@@ -70,4 +132,5 @@ if __name__ == '__main__':
     import pyarrow as pa
 
     install_telemetry(official, pa)
+    install_alignment(official)
     official.main()

@@ -1,4 +1,4 @@
-"""Use the official OpenArm exporter with the recorded right arm only."""
+"""Use the official OpenArm exporter with the recorded arms."""
 import argparse
 import tempfile
 from pathlib import Path
@@ -8,16 +8,24 @@ def convert(input_path, output_path, fps=10, train_split=.8):
     from openarm_dataset import Dataset
     from openarm_dataset.metadata import Metadata
 
-    class RightArmMetadata(Metadata):
+    import yaml
+    layout = yaml.safe_load((input_path / 'metadata.yaml').read_bytes())['frequencies']
+    sides = set(layout['obs']['arms'])
+    if (sides not in ({'right'}, {'right','left'}) or set(layout['action']['arms']) != sides or
+            set(layout['cameras']) != {'ceiling'} | {'wrist_'+side for side in sides}):
+        raise ValueError('Inconsistent arm and camera layout')
+    components = ('right','left') if 'left' in sides else ('right',)
+
+    class RecordedMetadata(Metadata):
         @property
         def equipment(self):
             equipment = super().equipment
             # The official exporter derives its columns from OpenArm's default
             # bimanual equipment. Select the recorded component in this view.
-            equipment.embodiments['arms'].components = ('right',)
+            equipment.embodiments['arms'].components = components
             return equipment
 
-    metadata = RightArmMetadata(input_path / 'metadata.yaml')
+    metadata = RecordedMetadata(input_path / 'metadata.yaml')
     if not any(episode['success'] and episode.get('valid', True) for episode in metadata.episodes):
         raise ValueError('The input dataset has no successful episodes.')
     dataset = Dataset(input_path, meta=metadata)

@@ -10,6 +10,22 @@ from linux_workbench import CanFeedback, JointFeedback, WorkbenchHandler, offici
 
 
 class JointFeedbackTest(unittest.TestCase):
+    def test_grippers_independent_expiry_and_motor_fault(self):
+        from dora_live_feedback import FeedbackWriter, read_grippers
+        with tempfile.TemporaryDirectory() as folder:
+            writer = FeedbackWriter(Path(folder)/'pose.json')
+            for side, stamp, status in [('left',10,'ENABLED'),('right',10.1,'SILENT')]:
+                writer.receive(side, {'qpos':[0.]*7+[.25], 'bus':{'carrier':True},
+                                      'motor_status':['ENABLED']*7+[status]},
+                               {'observation_timestamp':round(stamp*1e9)},stamp)
+            data = read_grippers(writer.grip_path,10.2)
+            self.assertEqual(data['left']['angle'],.25)
+            self.assertIsNone(data['right']['angle'])
+            self.assertEqual(data['right']['motor'],'SILENT')
+            self.assertNotIn('left',read_grippers(writer.grip_path,10.51))
+            writer.clear()
+            self.assertEqual(read_grippers(writer.grip_path,10.2),{})
+
     def test_capture_directory_uses_the_workbench_capture_store(self):
         handler = WorkbenchHandler.__new__(WorkbenchHandler)
         directory = {'raw_path': '/data/raw', 'dataset_path': '/data/openarm_dataset', 'episodes': []}

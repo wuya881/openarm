@@ -45,17 +45,23 @@ test('head and both wrists stay in their own tiles through loss, recovery and se
   resolve(requests[3]); resolve(requests[5]);
   await settle();
   tick(900);
+  assert.equal(requests.filter(request => request.id === 'left-wrist').length, 3);
   assert.equal(labels.at(-1).label, '左腕画面中断');
   const count = draws.length;
-  for (let time = 950; time <= 2100; time += 50) tick(time);
+  for (let time = 950; time <= 1200; time += 50) tick(time);
   const recovering = requests.slice(6).filter(request => request.id === 'left-wrist');
   assert.equal(recovering.length, 1);
   resolve(recovering[0]);
   await settle();
   assert.equal(draws.length, count + 1);
   assert.equal(draws.at(-1).id, 'left-wrist');
+  tick(1800);
+  const expired = resolve(requests[6]);
+  await settle();
+  assert.ok(expired.closed);
+  assert.equal(draws.length, count + 1);
   feed.close();
-  for (const request of requests.slice(6).filter(request => request.id !== 'left-wrist')) {
+  for (const request of requests.slice(7).filter(request => request !== recovering[0])) {
     assert.ok(request.signal.aborted);
     const late = resolve(request);
     await settle();

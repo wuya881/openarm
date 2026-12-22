@@ -6,17 +6,19 @@ const buttons = ['start', 'success', 'failure', 'cancel'];
 const state = element('state');
 const directory = element('directory');
 const task = element('task');
+const layout = element('layout');
+layout.onchange = () => { closeReplay(); void loadDirectory(); };
 const hints = {
   basket_place: '每轮放一个道具，抓起后放进同一个篮子。',
   sort_items: '每轮放一个道具，抓起后放进对应的料盒。',
-  pour_water: '右臂倒水、放回源杯，再把接水杯平稳递到前方交接点。'
+  pour_water: '双臂配合倒水，放回源杯，将接水杯平稳递到前方。'
 };
 
 function updateTask() {
   const pour = task.value === 'pour_water';
   element('fruit-label').hidden = pour;
   element('fruit').hidden = pour;
-  element('hint').textContent = hints[task.value];
+  element('hint').textContent = hints[task.value] + (pour ? ' 建议 45～90 秒，超时可继续录制。' : ' 建议 20～30 秒，超时可继续录制。');
   if (directory.open) void loadDirectory();
 }
 
@@ -37,11 +39,19 @@ element('stage').onclick = () => {
 let replayEpisode, replayLoad, frames = [], firstTimestamp, playback, frameRevision = 0, imageUrls = [];
 const views = [
   {camera: 'overhead', name: 'overhead', label: '俯视'},
+  {camera: 'wrist_left', name: 'left', label: '左腕'},
   {camera: 'wrist_right', name: 'wrist', label: '右腕'}
 ];
 
 function render() {
   const active = status?.active;
+  const data = document.body.dataset;
+  if (busy) data.saving = '1';
+  else delete data.saving;
+  if (active) {
+    data.recording = '1';
+    if (data.workspace === 'auto') window.dispatchEvent(new Event('workbench-occupied'));
+  } else if (status) delete data.recording;
   const last = status?.last;
   const waiting = !!active && active.samples === 0;
   for (const name of buttons) {
@@ -69,8 +79,10 @@ function render() {
   element('stage').hidden = !active?.samples || active.task !== 'pour_water' || !stage;
   element('stage').disabled = busy;
   if (stage) element('stage').textContent = '标记阶段 · ' + stage;
-  if (active) count.textContent = `${episodeLabel(active)} · ${active.samples} 个样本`;
+  if (active) count.textContent = `${episodeLabel(active)} · ${(active.duration_s || 0).toFixed(1)} 秒 · ${active.samples} 个样本`;
   element('last').hidden = !last;
+  element('undo').hidden = !!active || !last?.saved;
+  element('undo').disabled = busy || !!active || !last?.saved;
   if (last) {
     element('result').textContent = '最近一轮 ' + describeEpisode(last) +
       (last.reason ? ' · ' + last.reason : ' · 已保存');
@@ -88,11 +100,11 @@ function render() {
 
 function episodeLabel(episode) {
   const label = Array.from(task.options).find(option => option.value === (episode.task || 'basket_place'))?.textContent || '示教';
-  return [label, props[episode.fruit] || episode.fruit].filter(Boolean).join(' · ');
+  return [label, episode.dual ? '双臂' : '右臂', props[episode.fruit] || episode.fruit].filter(Boolean).join(' · ');
 }
 
 function describeEpisode(episode) {
-  return `${episodeLabel(episode)} · ${outcomes[episode.outcome] || '已保存'} · ${episode.samples || 0} 个样本`;
+  return `${episodeLabel(episode)} · ${outcomes[episode.outcome] || '已保存'} · ${episode.samples || 0} 个样本${Number.isFinite(episode.duration_s) ? " · " + episode.duration_s.toFixed(1) + " 秒" : ""}`;
 }
 
 function showBatches(episodes) {
@@ -157,6 +169,8 @@ async function loadDirectory() {
   try {
     const data = await (await request('directory?task=' + task.value)).json();
     if (requestId !== directoryRevision || !directory.open) return;
+    const arms = layout.value;
+    data.episodes = data.episodes.filter(row => Boolean(row.dual) === (arms === 'dual'));
     showBatches(data.episodes);
     showStats(data.episodes);
     const audit = element('audit');
@@ -165,16 +179,16 @@ async function loadDirectory() {
     audit.onclick = async () => {
       audit.disabled = true;
       element('merged').hidden = true;
-      result.textContent = '正在解码两路画面并核对关节数据…';
+      result.textContent = '正在解码相机画面并核对关节数据…';
       try {
-        const report = await (await request('audit?task=' + task.value)).json();
+        const report = await (await request('audit?task=' + task.value + '&arms=' + arms)).json();
         if (requestId !== directoryRevision) return;
         showStats(data.episodes, report);
         result.textContent = '可训练 ' + report.eligible + ' 轮。合并下载时会重新检查全部批次。';
         for (const item of list.children) {
           item.lastElementChild.textContent = ' · ' + (report.results[item.dataset.id]?.reason || '未检查');
         }
-        element('merged').href = prefix + 'merged.zip?task=' + task.value;
+        element('merged').href = prefix + 'merged.zip?task=' + task.value + '&arms=' + arms;
         element('merged').hidden = !report.eligible;
       } catch (error) {
         if (requestId === directoryRevision) result.textContent = error.message;
@@ -275,6 +289,7 @@ async function loadQuality(id) {
 }
 
 async function update(operation = 'status', payload) {
+  if (payload && document.body.dataset.workspace !== 'capture') return;
   if (busy || (!payload && polling)) return;
   if (payload) {
     busy = true;
@@ -286,6 +301,10 @@ async function update(operation = 'status', payload) {
   try {
     const options = payload && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)};
     const next = await (await request(operation, options)).json();
+    if (operation === 'undo') {
+      closeReplay();
+      notice = '上一条已移至回收目录，后续导出将排除该轮。';
+    }
     if (atRevision === revision) status = next;
   } catch (error) {
     if (payload) notice = error.message;
@@ -306,6 +325,14 @@ for (const outcome of ['success', 'failure']) {
 element('cancel').onclick = () => {
   if (confirm('取消并丢弃本轮示教？')) update('cancel', {id: status.active.id});
 };
+element('undo').onclick = () => {
+  const last = status?.last;
+  if (!last?.saved || status.active || busy) return;
+  if (confirm('删除上一条录制？\n' + describeEpisode(last) + '\n编号 ' + last.id.slice(0, 8) +
+      '\n将移至回收目录，并从后续导出中排除。已下载的文件不会改变。')) {
+    void update('undo', {id: last.id});
+  }
+};
 
 function stopPlayback() {
   if (playback) clearTimeout(playback.timer);
@@ -319,7 +346,7 @@ function closeReplay() {
   replayEpisode = undefined;
   replayLoad = undefined;
   frames = [];
-  for (const name of ['overhead', 'wrist']) element(name).removeAttribute('src');
+  for (const name of ['overhead', 'left', 'wrist']) element(name).removeAttribute('src');
   imageUrls.forEach(url => URL.revokeObjectURL(url));
   imageUrls = [];
   element('review').hidden = true;
@@ -334,7 +361,7 @@ function frameOffset(index) {
 }
 
 async function loadImage(id, camera, filename) {
-  if (typeof filename !== 'string' || !/^(?:overhead|wrist_right)-[0-9]{6,}\.jpg$/.test(filename) ||
+  if (typeof filename !== 'string' || !/^(?:overhead|wrist_right|wrist_left)-[0-9]{6,}\.jpg$/.test(filename) ||
       !filename.startsWith(camera + '-')) return null;
   let url;
   try {
@@ -353,6 +380,7 @@ async function showFrame(index) {
   const frame = frames[index];
   const id = replayEpisode.id;
   const requestId = ++frameRevision;
+  element('left-view').hidden = !replayEpisode?.dual;
   const urls = await Promise.all(views.map(({camera}) => loadImage(id, camera, frame?.images?.[camera]?.file)));
   if (requestId !== frameRevision) {
     urls.filter(Boolean).forEach(url => URL.revokeObjectURL(url));
@@ -370,7 +398,7 @@ async function showFrame(index) {
   element('time').value = `${frameOffset(index).toFixed(2)} 秒 · ${index + 1}/${frames.length}`;
   const angles = values => Array.isArray(values) && values.length === 8 && values.every(Number.isFinite) ?
     values.map(value => value.toFixed(3)).join('  ') : '数据不可用';
-  element('positions').textContent = `J1–J7、夹爪电机（rad）\n实测 ${angles(frame?.state?.positions)}\n目标 ${angles(frame?.action?.positions)}`;
+  element('positions').textContent = `J1–J7、夹爪电机（rad）\n右臂实测 ${angles(frame?.state?.positions)}\n右臂目标 ${angles(frame?.action?.positions)}${replayEpisode?.dual ? "\n左臂实测 " + angles(frame?.state_left?.positions) + "\n左臂目标 " + angles(frame?.action_left?.positions) : ""}`;
   return true;
 }
 
@@ -448,6 +476,9 @@ element('play').onclick = () => {
   advance(index === frames.length - 1 ? 0 : index);
 };
 
+window.addEventListener('workspace-change', () => {
+  if (document.body.dataset.workspace !== 'capture') closeReplay();
+});
 updateTask();
 update();
 setInterval(update, 750);

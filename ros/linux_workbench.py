@@ -22,7 +22,7 @@ from capture_export import audited_export, export_batch
 from training.bundle import ModelLibrary
 from training.tasks import TASKS
 from dora_start_pose import load_start_pose
-from dora_live_feedback import read_capture_feedback, read_feedback
+from dora_live_feedback import read_bimanual_feedback, read_feedback, read_grippers
 from fruit_capture import CaptureError, FruitCapture, capture_root
 from official_webxr_assets import official_real_camera_panel, official_real_connection, official_real_module
 from head_camera import CameraPreview
@@ -44,14 +44,15 @@ CAMERA_ENV = {
     '/camera/left-wrist.jpg': 'OPENARM_LEFT_WRIST_CAMERA',
     '/camera/head.jpg': 'OPENARM_HEAD_CAMERA',
 }
-CAPTURE_ROUTES = {'overhead': '/camera/head.jpg', 'wrist_right': '/camera/right-wrist.jpg'}
-CAPTURE_FILE = re.compile(r'/fruit-capture/([0-9a-f]{32})/(samples\.jsonl|(?:overhead|wrist_right)-[0-9]{6,}\.jpg)')
+CAPTURE_ROUTES = {'overhead': '/camera/head.jpg', 'wrist_right': '/camera/right-wrist.jpg',
+                  'wrist_left': '/camera/left-wrist.jpg'}
+CAPTURE_FILE = re.compile(r'/fruit-capture/([0-9a-f]{32})/(samples\.jsonl|(?:overhead|wrist_right|wrist_left)-[0-9]{6,}\.jpg)')
 CAPTURE_QUALITY = re.compile(r'/fruit-capture/([0-9a-f]{32})/quality')
 CAPTURE_DOWNLOAD = re.compile(r'/fruit-capture/batches/([a-z_]+)/([0-9a-f]{32})[.]zip')
 
 
 def capture_inputs(cameras):
-    inputs = read_capture_feedback()
+    inputs = read_bimanual_feedback()
     for name, route in CAPTURE_ROUTES.items():
         sample = cameras[route].sample()
         if sample:
@@ -216,6 +217,19 @@ def ros_feedback(enabled):
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
     timeout = 15
+    protocol_version = 'HTTP/1.1'
+
+    def parse_request(self):
+        self.protocol_version = 'HTTP/1.1'
+        if not super().parse_request():
+            return False
+        # Reuse TLS only for bodyless XR snapshots. Keep all other routes
+        # one request per connection, especially uploads and streaming ZIPs.
+        if (self.command != 'GET' or self.path not in {p+'?xr=1' for p in CAMERA_ENV}
+                or 'Content-Length' in self.headers or 'Transfer-Encoding' in self.headers):
+            self.close_connection = True
+            self.protocol_version = 'HTTP/1.0'
+        return True
 
     def permitted(self):
         if ipaddress.ip_address(self.client_address[0]) in self.server.clients:
@@ -230,6 +244,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if path.path in ('/', '/real-preview'):
             self.send_response(302)
             self.send_header('Location', '/real-preview/')
+            self.send_header('Content-Length', '0')
             self.end_headers()
         elif path.path.startswith('/real-preview/'):
             name = path.path[len('/real-preview/'):] or 'index.html'
@@ -258,7 +273,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self.send_json(200, capture.status())
             elif capture is not None and path.path in ('/fruit-capture/audit', '/fruit-capture/merged.zip'):
                 task = parse_qs(path.query).get('task', [''])[0]
-                self.review_task(capture, task, path.path.endswith('.zip'))
+                self.review_task(capture, task, path.path.endswith('.zip'),
+                                 parse_qs(path.query).get('arms') != ['right'])
             elif capture is not None and path.path == '/fruit-capture/directory':
                 task = parse_qs(path.query, keep_blank_values=True).get('task')
                 try:
@@ -298,6 +314,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                        'startup': self.server.start_pose}
             if sample is None and isinstance(feedback, CanFeedback):
                 payload['missing_joints'] = sorted(ARM_JOINTS - feedback.fresh().keys())
+            if dora_enabled and path.query == 'grippers=1':
+                payload['grippers'] = read_grippers()
+                if getattr(self.server,'passive',None):
+                    payload['passive'] = self.server.passive.snapshot()
+                    payload['passive']['local'] = self.client_address[0] == self.server.server_address[0]
             data = json.dumps(payload).encode('utf-8')
             self.headers_for(200, 'application/json', len(data))
             self.wfile.write(data)
@@ -324,7 +345,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def review_task(self, capture, task, download):
+    def review_task(self, capture, task, download, dual=True):
         if task not in TASKS:
             self.send_json(400, {'error': '请选择任务'})
             return
@@ -334,7 +355,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         try:
             with tempfile.TemporaryFile() as output:
                 try:
-                    report = audited_export(capture, task, output if download else None)
+                    report = audited_export(capture, task, output if download else None, dual=dual)
                 except ImportError:
                     self.send_json(503, {'error': '请检查工作台环境中的 PyAV、PyArrow 和 PyYAML'})
                     return
@@ -347,7 +368,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/zip')
                 self.send_header('Content-Length', str(output.tell()))
-                self.send_header('Content-Disposition', 'attachment; filename="{}-verified.zip"'.format(task))
+                self.send_header('Content-Disposition', 'attachment; filename="{}-{}-verified.zip"'.format(
+                    task, 'dual' if dual else 'right'))
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 output.seek(0)
@@ -381,13 +403,33 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if not self.permitted():
             return
         path = urlsplit(self.path)
+        if path.path in ('/grippers/begin','/grippers/end'):
+            observer = getattr(self.server, 'passive', None)
+            if (not observer or self.client_address[0] != self.server.server_address[0]
+                    or self.headers.get('Origin') != self.server.origin
+                    or self.headers.get('X-Gripper-Mode') != 'passive'):
+                self.send_json(403, {'error':'请在一体机本机用启动窗口显示的完整工作台地址打开标定页。'})
+                return
+            try:
+                if path.path.endswith('/begin'):
+                    observer.begin()
+                else:
+                    observer.close(self.headers.get('X-Gripper-Session',''))
+                self.send_json(200, observer.snapshot())
+            except BlockingIOError:
+                self.send_json(409, {'error':'实机启动器正在运行，请先使用「OpenArm-关闭实机」。'})
+            except Exception as error:
+                print('Passive setup:',error,flush=True)
+                self.send_json(409, {'error':'只读标定失败：'+type(error).__name__+' '+str(error)[:220]})
+            return
         if path.path == '/voice/recognize':
             self.recognize_voice()
             return
         if path.path in ('/models/import', '/models/select'):
             self.manage_model(path.path == '/models/import')
             return
-        if path.path in ('/fruit-capture/start', '/fruit-capture/finish', '/fruit-capture/cancel', '/fruit-capture/stage'):
+        if path.path in ('/fruit-capture/start', '/fruit-capture/finish', '/fruit-capture/cancel',
+                         '/fruit-capture/stage', '/fruit-capture/undo'):
             self.capture_command(path.path.rsplit('/', 1)[1])
             return
         mode = {'/sim/offer': 'simulation', '/dora/offer': 'dora-probe'}.get(path.path)
@@ -619,11 +661,15 @@ def main():
     signal.signal(signal.SIGTERM, stop_on_term)
     with ExitStack() as cameras, ThreadingHTTPServer((address, 8447), WorkbenchHandler) as server:
         server.official_entry = args.official_dora_entry
+        if server.official_entry and os.environ.get('OPENARM_DORA_DIR'):
+            from passive_gripper import PassiveSession
+            server.passive = PassiveSession(os.environ['OPENARM_DORA_DIR'])
+            cameras.callback(server.passive.close)
         server.official_port = args.official_port
         server.voice = VoiceRecognizer.configured()
         server.cameras = open_cameras(cameras, os.environ)
         server.capture = (cameras.enter_context(FruitCapture(
-            capture_root(), lambda: capture_inputs(server.cameras), dora_ready=lambda: dora_entry_ready(server)))
+            capture_root(), lambda: capture_inputs(server.cameras), dual=True, dora_ready=lambda: dora_entry_ready(server)))
             if server.official_entry else None)
         try:
             server.start_pose = load_start_pose()

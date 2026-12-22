@@ -78,6 +78,22 @@ void loadInfo();
 async function refreshFeedback(){
   let interval=1000;
   const indicator=el('joint-feedback');
+  const showRates = rates => {
+    const left=rates?.left;
+    const trigger=el('left-trigger'), j8=el('left-j8');
+    if(trigger)trigger.textContent=Number.isFinite(left?.trigger)?left.trigger+'%':'—';
+    if(j8)j8.textContent=left ? [left.requested,left.sent,left.measured]
+      .map(value=>Number.isFinite(value)?value.toFixed(2):'—').join(' / ') : '—';
+    if(rates?.left || rates?.right){
+      document.body.dataset.following='1';
+      if(document.body.dataset.workspace==='auto')window.dispatchEvent(new Event('workbench-occupied'));
+    }else delete document.body.dataset.following;
+    for(const side of ['left','right']){
+      const label=el('ik-'+side), sample=rates?.[side];
+      if(label)label.textContent=Number.isFinite(sample?.hz)&&Number.isFinite(sample?.ms)
+        ? `${sample.hz} Hz · ${sample.ms.toFixed(1)} ms` : '—';
+    }
+  };
   try{
     const start=performance.now();
     const response=await fetch('/openarm-feedback',{cache:'no-store',signal:AbortSignal.timeout(1000)});
@@ -86,21 +102,24 @@ async function refreshFeedback(){
     if(completePose(preset))startup=preset;
     const waiting=startup?'启动预设 · 等待实机反馈':'启动预设未读取';
     el('mode').textContent=measured?'保留最后实测姿态':waiting;
-    if(!enabled){indicator.textContent='未启用';return;}
+    if(!enabled){showRates();indicator.textContent='未启用';return;}
     interval=250;
     const age=sample?.age_ms+performance.now()-start;
     const sourceLabel={'ros-joint-states':'ROS','can-v1':'CAN','dora-real-v1':'Dora 实机'}[sample?.source];
     if(sourceLabel&&age>=0&&age<500&&
       completePose(sample.positions)){
       measured={...measured,...sample.positions};
+      showRates(sample.rates);
       if(sample.source==='dora-real-v1')interval=70;
       el('mode').textContent='实机反馈在线';
       indicator.textContent=`${sourceLabel} · ${Math.round(age)} ms`;
     }else{
+      showRates();
       indicator.textContent=measured?'反馈已过期':'等待双臂关节数据';
     }
   }catch{
     el('mode').textContent=measured?'保留最后实测姿态':startup?'启动预设 · 等待实机反馈':'启动预设未读取';
+    showRates();
     indicator.textContent='反馈连接断开';
   }finally{window.setTimeout(refreshFeedback,interval);}
 }
@@ -129,8 +148,9 @@ async function refreshOfficialEntry(){
 void refreshOfficialEntry();
 
 async function enterSimulation(){
-  if(busy||session||realSession||!meshesReady||!info)return;
+  if(document.body.dataset.workspace!=='teleop'||busy||session||realSession||!meshesReady||!info)return;
   busy=true;
+  document.body.dataset.xrPending='1';
   const epoch=crypto.randomUUID();spaceID=epoch;report=null;sampleAt=-Infinity;positions={...info.startup};destination={};
   try{
     // Keep the browser gesture: requestSession precedes signaling/network awaits.
@@ -155,12 +175,13 @@ async function enterSimulation(){
     if(session!==current){link.close();throw Error('已取消进入');}
     notice('松开双手约半秒，握持对应手柄移动虚拟模型；B停止。');
   }catch(error){link.close();if(session)await session.end();notice('未进入：'+error.message);}
-  finally{busy=false;}
+  finally{busy=false;delete document.body.dataset.xrPending;}
 }
 el('enter').addEventListener('click',enterSimulation);
 el('real').addEventListener('click',async()=>{
-  if(!realReady||!realClient||busy||session||realSession)return;
+  if(document.body.dataset.workspace==='auto'||!realReady||!realClient||busy||session||realSession)return;
   busy=true;
+  document.body.dataset.xrPending='1';
   try{
     const current=await navigator.xr.requestSession('immersive-ar');
     realSession=current;
@@ -176,11 +197,11 @@ el('real').addEventListener('click',async()=>{
   }catch(error){
     await realSession?.end();
     notice('未进入实机跟随：'+error.message);
-  }finally{busy=false;}
+  }finally{busy=false;delete document.body.dataset.xrPending;}
 });
 el('stop').addEventListener('click',()=>{link.close();void session?.end();void realSession?.end();});
 window.addEventListener('pagehide',()=>{link.close();void realSession?.end();});
-new ResizeObserver(()=>{if(!session){camera.aspect=view.clientWidth/view.clientHeight;camera.updateProjectionMatrix();renderer.setSize(view.clientWidth,view.clientHeight);}}).observe(view);
+new ResizeObserver(()=>{if(!session&&view.clientWidth&&view.clientHeight){camera.aspect=view.clientWidth/view.clientHeight;camera.updateProjectionMatrix();renderer.setSize(view.clientWidth,view.clientHeight);}}).observe(view);
 
 renderer.setAnimationLoop((time,frame)=>{
   const now=performance.now();
@@ -199,8 +220,9 @@ renderer.setAnimationLoop((time,frame)=>{
   if(displayed)robot?.setJointValues(displayed);
   if(immersive)xrRobot?.setJointValues(positions);
   const inUse=busy||Boolean(session||realSession);
-  el('enter').disabled=!info||!navigator.xr||!meshesReady||inUse;
-  el('real').disabled=!realReady||!realClient||inUse;
+  el('enter').disabled=document.body.dataset.workspace!=='teleop'||!info||!navigator.xr||!meshesReady||inUse;
+  el('real').disabled=document.body.dataset.workspace==='auto'||!realReady||!realClient||inUse;
+  if(!immersive && !view.clientWidth)return;
   for(const side of ['left','right'])el(side+'-state').textContent=lastFrame?.['grip_'+side]>.7?'握持中':info?.mode==='simulation'?'虚拟模型 · 保持':'等待握持';
   const text='OpenArm 1.0 · 仿真（不连接实机）\n'+(report?.lines?.[0]||el('status').textContent)+'\n'+(report?.lines?.[2]||'连接中…')+(fresh?'':' · 等待模型更新');
   if(text!==bannerText){ctx.clearRect(0,0,1024,256);ctx.fillStyle='#10251fe8';ctx.fillRect(0,0,1024,256);ctx.fillStyle='#f2fff8';ctx.font='28px sans-serif';text.split('\n').slice(0,3).forEach((line,i)=>ctx.fillText(line,20,48+i*64));texture.needsUpdate=true;bannerText=text;}

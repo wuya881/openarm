@@ -7,7 +7,9 @@ TASKS = (BASKET, SORT, POUR)
 PROPS = {'banana': 'banana model', 'grapes': 'grape model', 'hamburger': 'hamburger model'}
 
 
-def task_prompts(task):
+def task_prompts(task, dual=False):
+    if dual:
+        return [dict(item, description=item['prompt']) for item in task_prompts(task)]
     if task == BASKET:
         return [{'prompt': 'Put the {} into the basket.'.format(prop),
                  'description': 'Pick up the {} with the right arm and place it into the shared basket.'.format(prop)}

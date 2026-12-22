@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CartesianPreview} from './cartesian-preview.js';
 import {CartesianTarget} from './cartesian-target.js';
-import {officialFixture} from '../tools/official-fk-fixture.js';
+import {officialFixture} from '../tools/fixtures/official-fk-fixture.js';
 
 function fixture(arm='left'){
  const f=officialFixture(arm,[0,0,0,0,0,0,0]),applied=[],issues=[];

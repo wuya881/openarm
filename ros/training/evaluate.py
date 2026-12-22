@@ -14,6 +14,7 @@ def main():
     parser.add_argument('--bundle', type=Path, help='New ZIP for offline review in the workbench')
     args = parser.parse_args()
     task, train, validation = dataset_details(args.dataset)
+    width = json.loads((args.dataset/'meta/info.json').read_text())['features']['action']['shape'][0]
     config = json.loads((args.checkpoint / 'train_config.json').read_text(encoding='utf-8'))
     if not validation:
         parser.error('No validation episodes. Convert more successful demonstrations.')
@@ -40,16 +41,16 @@ def main():
                 row = data[frame]
                 obs = {key: row[key] for key in policy.config.input_features}
                 prediction = postprocess(policy.select_action(preprocess(obs))).cpu().reshape(-1)
-                if prediction.shape != (8,) or not torch.isfinite(prediction).all():
-                    raise ValueError('Expected eight finite action values')
+                if prediction.shape != (width,) or not torch.isfinite(prediction).all():
+                    raise ValueError('Wrong action size or non-finite values')
                 errors.append((prediction - row['action'].cpu()).abs())
                 if index == validation[0] and len(trace) < 500:
                     trace.append(row['action'].cpu().reshape(-1).tolist() + prediction.tolist())
     if not errors:
         raise ValueError('No validation frames')
-    mae = torch.stack(errors).mean(dim=0)
+    mae = torch.stack(errors).mean(dim=0).reshape(-1, 8)
     report = {'task': task, 'episodes': len(validation), 'frames': len(errors),
-              'arm_mae_rad': mae[:7].mean().item(), 'gripper_mae_rad': mae[7].item()}
+              'arm_mae_rad': mae[:, :7].mean().item(), 'gripper_mae_rad': mae[:, 7].mean().item()}
     print(json.dumps(report, allow_nan=False))
     if args.bundle:
         write_bundle(args.checkpoint, args.bundle, dict(report, trace=trace))

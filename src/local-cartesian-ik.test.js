@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {solveCartesianPreview} from './local-cartesian-ik.js';
-import {officialFixture} from '../tools/official-fk-fixture.js';
+import {officialFixture} from '../tools/fixtures/official-fk-fixture.js';
 
 test('official URDF IK moves the articulated TCP along all six axes on either arm without a service',()=>{
  for(const arm of ['left','right'])for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){

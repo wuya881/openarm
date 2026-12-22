@@ -10,14 +10,28 @@ import tempfile
 import time
 
 from coordinator_core import joint_names
-from dora_v1_motion import V1MotionIK, relative_target, simulation_hand
+from dora_capture_driver import configure_gripper, left_target
+from dora_v1_motion import V1ArmIK, V1MotionIK, relative_target, simulation_hand
 from official_webxr_core import hand as tracked_hand
 from vr_kinematics import vector
 
 SIDES = ('right', 'left')
 MAX_AGE = .20
-PERIOD = .02
+PERIOD = 1 / 250
 GRIP_RELEASE_THRESHOLD = .60
+
+
+class RealArmIK(V1ArmIK):
+    period = PERIOD
+    # Stock OpenArm IK caps, J1 to J7. J8 is independent.
+    joint_speed_limits = (2., 2., 3.14, 3.14, 6.3, 6.3, 6.3)
+    max_joint_speed = max(joint_speed_limits)
+
+
+class RealMotionIK(V1MotionIK):
+    arm_solver = RealArmIK
+    linear_limit, angular_limit = 1., 6.
+    max_joint_speed = RealArmIK.max_joint_speed
 
 
 def build_solver():
@@ -25,7 +39,7 @@ def build_solver():
     # Warm up without hardware. Actual commands require fresh driver measurements.
     seed = {name: value for side in SIDES for name, value in
             zip(joint_names(side), [0., 0., 0., math.pi/2, 0., 0., 0., 0.])}
-    return V1MotionIK(xml, seed, seed), seed
+    return RealMotionIK(xml, seed, seed), seed
 
 
 class RealArm:
@@ -42,6 +56,7 @@ class RealArm:
     def pause(self):
         self.released = False
         self.armed = False
+        self.left_probe_ready = False
         self.anchor = None
         self.grip_held = False
 
@@ -68,10 +83,16 @@ class RealArm:
                 self.reference = self.solver.step(reference, measured, {self.side:target}, dt)[self.side]
         else:
             self.anchor = None
+        if self.side == 'left':
+            # Never use the alignment squeeze as the test motion, including
+            # after tracking loss. Derive J8 here to reject stale mappings.
+            if trigger <= .05 and not held:
+                self.left_probe_ready = True
+            gripper = left_target(trigger) if self.left_probe_ready else left_target(0.)
         return self.reference + [gripper]
 
 
-def render_graph(repo, destination):
+def render_graph(repo, destination, *, config_factory, right_open):
     import yaml
     def load(name):
         return yaml.safe_load((repo/name).read_text(encoding='utf8'))
@@ -98,12 +119,18 @@ def render_graph(repo, destination):
                 not {'pose_'+side, 'trigger_'+side, 'grip_'+side} <= set(leaders['webxr']['outputs'])):
             raise ValueError('Unsupported installed Dora graph for '+side)
         followers[side]['inputs']['request_state'] = latest('_mod/camera_tick')
-    # Preserve the official right driver and its arguments. The wrapper only
-    # adds telemetry to the state returned after the driver checks a command.
-    right = followers['right']
-    right['path'] = sys.executable
-    right['args'] = (shlex.quote(str(Path(__file__).with_name('dora_capture_driver.py').resolve()))
-                     + ' ' + right['args'])
+        # Keep each driver's original side, CAN and alignment arguments.
+        driver = followers[side]
+        driver['path'] = sys.executable
+        wrapper = Path(__file__).with_name('dora_capture_driver.py').resolve()
+        args = shlex.split(driver['args'])
+        if args.count('--config') != 1 or args[args.index('--side')+1] != side:
+            raise ValueError('Unexpected Dora driver arguments for '+side)
+        index = args.index('--config') + 1
+        config = config_factory(args[index])
+        configure_gripper(config, side, right_open)
+        args[index] = str(save('.workbench-v1-'+side+'.yaml', config._config).resolve())
+        driver['args'] = shlex.join([str(wrapper)] + args)
     ik['path'] = sys.executable
     ik['args'] = shlex.join([str(Path(__file__).resolve()), 'node'])
     ik['inputs'] = {'session':'webxr/status', 'arm_command':'_mod/arm_command',
@@ -130,11 +157,18 @@ def render_graph(repo, destination):
         'args':shlex.quote(str(Path(__file__).with_name('dora_live_feedback.py').resolve())),
         'inputs':{'command':'ui/command', 'arm_command':'ui/arm_command',
                   'capture_status':latest('robot/status_right'),
+                  'capture_status_left':latest('robot/status_left'),
                   **{'state_'+side:latest('robot/state_'+side) for side in SIDES}},
     })
     save(top['leader']['module'], leader)
     save(top['robot']['module'], robot)
     return save('.workbench-v1.yaml', graph)
+
+
+def trigger_target(trigger, side, official):
+    if side == 'left':
+        return left_target(trigger)
+    return official._map_trigger_to_gripper(trigger, side)
 
 
 def run_webxr():
@@ -167,7 +201,7 @@ def run_webxr():
                 frame[key] = raw.get(key)
             trigger = frame['trigger_'+side]
             if isinstance(trigger,(int,float)) and math.isfinite(trigger) and 0 <= trigger <= 1:
-                frame['gripper_'+side] = official._map_trigger_to_gripper(trigger,side)
+                frame['gripper_'+side] = trigger_target(trigger, side, official)
         if not raw.get('pose_reference'):
             frame['visibility'] = 'untracked'
         publish(frame)
@@ -197,7 +231,7 @@ def measured_positions(states):
     return measured
 
 
-def run_events(events, solver, send, clock=time.time):
+def run_events(events, solver, send, clock=time.time, meter=None):
     arms = {side:RealArm(side,solver) for side in SIDES}
     states = {}
     last = dict.fromkeys(SIDES, 0.)
@@ -291,7 +325,8 @@ def run_events(events, solver, send, clock=time.time):
                 # Observe releases even between two solver steps.
                 if not grip:
                     arm.anchor = None
-                if now-last[side] < PERIOD:
+                # Compare deadlines directly to avoid subtraction at the period boundary.
+                if now < last[side] + PERIOD:
                     continue
                 last[side] = now
                 output = arm.step(measured, simulation_hand(hand), trigger, grip, gripper, PERIOD)
@@ -308,6 +343,9 @@ def run_events(events, solver, send, clock=time.time):
                 if states[side][2] is not None:
                     metadata['start_epoch'] = states[side][2]
                 send(side,output,metadata)
+                if meter is not None:
+                    sent = clock()
+                    meter.record(side, sent, sent-ts, trigger, output[7], states[side][1])
 
 
 def run_node():
@@ -319,7 +357,9 @@ def run_node():
     def send(side, values, metadata):
         node.send_output('position_'+side,pa.array([{'qpos':values}],type=output_type),metadata)
     node.send_output('status', pa.array(['ready']))
-    run_events(node,solver,send)
+    from dora_live_feedback import OutputMeter
+    with OutputMeter() as meter:
+        run_events(node,solver,send,meter=meter)
 
 
 def main():
@@ -340,9 +380,11 @@ def main():
     from official_webxr_assets import official_real_module
     official_real_module((Path(webxr.__file__).parent/'static/ar.js').read_text(encoding='utf8'))
     solver, initial = build_solver()
+    from openarm_driver.config import Config
+    options = dict(config_factory=Config, right_open=float(trigger_target(0., 'right', webxr)))
     if args.mode == 'check':
         with tempfile.TemporaryDirectory() as folder:
-            render_graph(repo,Path(folder))
+            render_graph(repo,Path(folder), **options)
         for side in SIDES:
             arm = RealArm(side,solver)
             hand = ([0.,0.,0.], [0.,0.,0.,1.])
@@ -354,7 +396,7 @@ def main():
                 raise RuntimeError(side+' stationary wrist handover failed')
         print('OPENARM_V1_IK_OK')
     else:
-        print(render_graph(repo,repo))
+        print(render_graph(repo,repo, **options))
 
 
 if __name__ == '__main__':

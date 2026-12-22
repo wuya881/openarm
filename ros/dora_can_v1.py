@@ -68,10 +68,10 @@ def can_frame(raw):
     return None
 
 
-def listen(sdk, seconds=5., on_position=None, *, swap_can=False):
+def listen(sdk, seconds=5., on_position=None, *, swap_can=False, on_state=None):
     if not hasattr(socket, 'AF_CAN'):
         raise RuntimeError('SocketCAN is only available in the Ubuntu environment')
-    by_id = motors(sdk)
+    by_id = motors(sdk) if sdk is not None else None
     interfaces = INTERFACES if not swap_can else {'left': INTERFACES['right'], 'right': INTERFACES['left']}
     report = {side: {'expected_interface': name, 'feedback': {}}
               for side, name in interfaces.items()}
@@ -108,14 +108,24 @@ def listen(sdk, seconds=5., on_position=None, *, swap_can=False):
                 if frame is None:
                     continue
                 can_id, data = frame
-                state = sdk.CanPacketDecoder.parse_motor_state_data(by_id[can_id], list(data))
-                if state.valid and math.isfinite(state.position):
+                if sdk is None:
+                    # V1 DM4310/4340/8009: unsigned big-endian Q16 over ±12.5 rad.
+                    # Same conversion as openarm_can::parse_motor_state_data.
+                    position = int.from_bytes(data[1:3], 'big') / 65535. * 25. - 12.5
+                else:
+                    state = sdk.CanPacketDecoder.parse_motor_state_data(by_id[can_id], list(data))
+                    if not state.valid:
+                        continue
+                    position = state.position
+                if math.isfinite(position):
+                    if on_state is not None:
+                        on_state(side, can_id, position, data[0] >> 4)
                     if on_position is not None:
-                        on_position(side, can_id, state.position)
+                        on_position(side, can_id, position)
                     ident = '0x{:02x}'.format(can_id)
                     feedback = report[side]['feedback']
                     feedback[ident] = {'frames': feedback.get(ident, {}).get('frames', 0) + 1,
-                                       'position_rad': state.position, 'status_code': data[0] >> 4}
+                                       'position_rad': position, 'status_code': data[0] >> 4}
     for arm in report.values():
         arm['missing_ids'] = ['0x{:02x}'.format(rx) for rx in RX_IDS
                               if '0x{:02x}'.format(rx) not in arm['feedback']]

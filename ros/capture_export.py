@@ -42,13 +42,14 @@ def add_tools(archive):
             archive.write(source, 'training/' + source.name)
 
 
-def inspect_files(directory, samples):
+def inspect_files(directory, samples, dual=False):
     import pyarrow.parquet as pq
     import av
 
     files = []
-    for kind in ('obs', 'action'):
-        path = directory / kind / 'arms/right/state.parquet'
+    sides = ('right', 'left') if dual else ('right',)
+    for kind, side in ((k, s) for k in ('obs', 'action') for s in sides):
+        path = directory / kind / 'arms' / side / 'state.parquet'
         if path.resolve() != path:
             raise ValueError('数据路径异常')
         table = pq.read_table(path, columns=['timestamp', 'qpos'])
@@ -58,7 +59,7 @@ def inspect_files(directory, samples):
             raise ValueError('关节数据异常')
         files.append(path)
     sizes = []
-    for camera in ('ceiling', 'wrist_right'):
+    for camera in ['ceiling'] + ['wrist_'+side for side in sides]:
         paths = sorted((directory / 'cameras' / camera).glob('*.jpeg'))
         if len(paths) != samples:
             raise ValueError('画面数量异常')
@@ -80,17 +81,22 @@ def inspect_files(directory, samples):
     return sizes, files
 
 
-def audited_export(capture, task, stream=None):
+def audited_export(capture, task, stream=None, dual=None):
     """Snapshot one task, keep intact source batches and reindex only the ZIP."""
     import yaml
     from training.tasks import task_prompts
 
+    if dual is None:
+        dual = capture.dual
     root = capture.dataset_path(task)
     rows = capture.directory(task)['episodes']
     results, batches, accepted = {}, {}, []
     signature = None
     for row in reversed(rows):
         uid = row['id']
+        if bool(row.get('dual')) != dual:
+            results[uid] = {'status': 'skip', 'reason': '其他采集模式'}
+            continue
         if row.get('outcome') != 'success' or not row.get('official_batch'):
             results[uid] = {'status': 'skip', 'reason': '未成功或无官方数据'}
             continue
@@ -113,10 +119,10 @@ def audited_export(capture, task, stream=None):
             data, entries = batches[batch]
             entry = entries[number]
             if (not entry['success'] or not entry.get('valid', True) or
-                    data['tasks'] != task_prompts(task) or not 0 <= entry['task_index'] < len(data['tasks'])):
+                    data['tasks'] != task_prompts(task, dual) or not 0 <= entry['task_index'] < len(data['tasks'])):
                 raise ValueError('任务标签或保存状态不匹配')
             directory = folder / 'episodes' / number
-            sizes, files = inspect_files(directory, report['samples'])
+            sizes, files = inspect_files(directory, report['samples'], dual)
             if signature is None:
                 signature = data, sizes
             if signature != (data, sizes):

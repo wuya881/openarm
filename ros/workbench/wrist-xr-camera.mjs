@@ -1,6 +1,6 @@
 const STALE_MS = 750;
 const FRAME_INTERVAL_MS = 150;
-const RETRY_MS = 1000;
+const RETRY_MS = 120;
 const cameras = [
   {id: 'head', label: '头部', x: 0, y: 0, width: 1024, height: 464},
   {id: 'left-wrist', label: '左腕', x: 0, y: 464, width: 512, height: 304},
@@ -25,7 +25,7 @@ export function createXrCameraFeed({
   let closed = false;
   let revision = 0;
   const tiles = cameras.map((camera, index) => ({
-    ...camera, next: start + 50 * index, lastFrame: start, request: null, status: null,
+    ...camera, next: start + 50 * index, lastFrame: start, request: null, status: null, failures: 0,
   }));
 
   function paint(tile, status, bitmap) {
@@ -60,9 +60,10 @@ export function createXrCameraFeed({
       bitmap = await fetchFrame(tile.id, request.signal);
       if (closed || request.signal.aborted || now() - at >= STALE_MS) return;
       paint(tile, 'live', bitmap);
+      tile.failures = 0;
       tile.lastFrame = at;
     } catch {
-      tile.next = now() + RETRY_MS;
+      tile.next = now() + RETRY_MS * 2 ** Math.min(tile.failures++, 3);
     } finally {
       clearTimeout(timeout);
       tile.request = null;
